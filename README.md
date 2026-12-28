@@ -4,12 +4,12 @@
 
 **Skylanders Giants for Android handhelds**
 
-[![Build 50](https://img.shields.io/badge/release-build_50-ffcb54?style=flat-square)](https://github.com/Maddex712/Giants-Launcher/releases/tag/v0.10.1-giants.50)
+[![Build 51](https://img.shields.io/badge/release-build_51-ffcb54?style=flat-square)](https://github.com/Maddex712/Giants-Launcher/releases/tag/v0.10.1-giants.51)
 ![Platform](https://img.shields.io/badge/Android-arm64--v8a-3ddc84?style=flat-square)
 ![Portal](https://img.shields.io/badge/portal-solo-388bfd?style=flat-square)
 [![License](https://img.shields.io/badge/license-MIT-c8d1d9?style=flat-square)](LICENSE)
 
-[Download the APK](https://github.com/Maddex712/Giants-Launcher/releases/download/v0.10.1-giants.50/Giants-Launcher-0.10.1-giants.50-arm64-v8a.apk) · [Setup guide](GIANTS.md) · [Release notes](https://github.com/Maddex712/Giants-Launcher/releases/latest) · [Report a bug](https://github.com/Maddex712/Giants-Launcher/issues/new)
+[Download the APK](https://github.com/Maddex712/Giants-Launcher/releases/download/v0.10.1-giants.51/Giants-Launcher-0.10.1-giants.51-arm64-v8a.apk) · [Setup guide](GIANTS.md) · [Release notes](https://github.com/Maddex712/Giants-Launcher/releases/latest) · [Report a bug](https://github.com/Maddex712/Giants-Launcher/issues/new)
 
 </div>
 
@@ -17,22 +17,24 @@ Pick up where you left off with your last Skylander waiting on the portal. Turn 
 
 ## Play on your handheld
 
-**Install the APK, select your Giants ISO and let the handheld prepare your gallery.** Build 50 reads the original models, animations, hats, gear, backgrounds, voices and Soul Gem movies from your copy of the game. Everything happens locally. No PC, external asset pack or launcher rebuild is required.
+**Install the APK, select your Giants ISO and let the handheld prepare your gallery.** Build 51 reads the original models, animations, hats, gear, backgrounds, voices and Soul Gem movies from your copy of the game. Everything happens locally. No PC, external asset pack or launcher rebuild is required.
 
 1. **Install [Giants Launcher](https://github.com/Maddex712/Giants-Launcher/releases/latest)** and grant storage access. Use Android 9 or newer with a 64-bit ARM system and graphics drivers capable of running Arkeyan Giants. If you already use Arkeyan, back up your shared `Arkeyan` folder first and run one launcher at a time.
 2. **Press A on Select ISO** and choose a local Xbox 360 Skylanders Giants `.iso` from internal storage or your SD card. Keep the ISO in place. Allow about 2 GB of extra internal space for previews and tools, in addition to your ISO and the space needed to build the game.
-3. **Follow Android’s install prompts.** The gallery prepares alongside the game. Keep the launcher open while setup runs and approve both game installation prompts. If Android asks for permission to install apps, allow it for Giants Launcher. If you already have Giants set up, the launcher checks your remembered ISO automatically.
+3. **Follow Android’s install prompts.** The gallery prepares alongside the game. Keep the launcher open while setup runs and approve both game installation prompts. If Android asks for permission to install apps, allow it for Giants Launcher. Choose **Retry** if Android interrupted setup during the permission change. If you already have Giants set up, the launcher checks your remembered ISO automatically.
 4. **Choose your Skylander.** Open Collection and hold A on a character to create and equip a new figure, or choose an existing one in Lineup. Press **Play** on Home.
 
 [Gallery contents and repair](GIANTS.md#automatic-gallery) · [Compatibility](GIANTS.md#compatibility)
 
 The APK contains the tools to prepare your own files. You supply the game. Saves and existing figure collections stay on your handheld. Windows, SteamOS and iOS cannot run this APK natively.
 
-### Which in-game menu will I get?
+### Switch Skylanders during play
 
-The custom drawer and quick swap work with the [matching Giants 0.9.7 runtime](GIANTS.md#compatibility). If the installed game code differs, the launcher opens the standalone game with its own menus. The same version number can cover different builds.
+Press **Android Back** to open the Giants drawer. Choose **Toy Box** to change your figure, or hold **View**, aim at a Skylander with the stick and release View to swap. Center the stick before releasing to cancel. The wheel uses your pins and recent figures. If there’s nobody else to swap to yet, it suggests eligible Skylanders from your Collection without saving over your wheel.
 
-Build 50’s gallery was tested using a real Giants ISO on an AYN Odin 3 and fresh Android 14 ARM64 emulators. Performance and game compatibility depend on hardware and drivers. The software Vulkan emulator closed during game startup, so those checks cover extraction and launcher previews only.
+**Fresh ISO install** — Both Android icons open Giants Launcher. Choose **Play** on Home. The custom menu loads automatically.
+
+**Updating from build 50** — Save and quit, then install the update over the existing launcher. Open **Giants Launcher** to play. It can recognize games built by that installation. An old game shortcut can still open the original app until you rebuild Giants with this version. See [Compatibility](GIANTS.md#compatibility) for other installs.
 
 ## One Skylander, one accessory
 
@@ -66,7 +68,7 @@ When you bring over an older portal, the launcher backs up the old assignment fi
 | Drawer | **Y** / **L3** / **R3** | Previous Skylander, Favorites or Dashboard |
 | In game | **Hold View** | Aim and release to swap. Return to center to cancel. |
 
-These are the default bindings. Drawer controls and quick swap require the matching runtime and a launch through Giants Launcher.
+These are the default bindings. Some controllers label View as Select or Back.
 
 ## Setup and troubleshooting
 

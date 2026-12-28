@@ -448,9 +448,8 @@ public class LauncherActivity extends SDLActivity {
 
     // Giants exits its native process directly. Keep its activity above the launcher in the same task.
     public boolean startGame(String packageName, String[] arguments, String[] environment, String exitFile) {
-        Intent game = (GiantsActivity.GAME.equals(packageName) ? new Intent(this, GiantsActivity.class)
-            : new Intent().setClassName(packageName, "org.arkeyan.game.StartActivity")
-                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        if (!GiantsActivity.GAME.equals(packageName)) return false;
+        Intent game = new Intent(this, GiantsActivity.class)
             .putExtra("arguments", arguments)
             .putExtra("environment", environment)
             .putExtra("exit_file", exitFile);

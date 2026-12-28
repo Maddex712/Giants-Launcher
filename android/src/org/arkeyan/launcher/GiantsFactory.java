@@ -5,6 +5,8 @@ import android.app.AppComponentFactory;
 import android.app.Application;
 import android.content.Intent;
 import android.content.pm.PackageManager;
+import android.content.pm.PackageInfo;
+import android.content.pm.Signature;
 import android.util.Log;
 import dalvik.system.PathClassLoader;
 import java.io.File;
@@ -28,8 +30,15 @@ public final class GiantsFactory extends AppComponentFactory {
             throws InstantiationException, IllegalAccessException, ClassNotFoundException {
         if (!GiantsActivity.class.getName().equals(name)) return super.instantiateActivity(cl, name, intent);
         try {
-            String apk = app.getPackageManager().getApplicationInfo(GiantsActivity.GAME, 0).sourceDir;
-            if (!apk.equals(verified) && GameRuntime.matches(apk, RuntimeBuild.SIZE, RuntimeBuild.SHA256)) {
+            PackageInfo game = app.getPackageManager().getPackageInfo(GiantsActivity.GAME,
+                    PackageManager.GET_SIGNING_CERTIFICATES);
+            String apk = game.applicationInfo.sourceDir;
+            Signature[] signers = game.signingInfo == null ? null : game.signingInfo.getApkContentsSigners();
+            boolean local = signers != null && signers.length == 1 && GameRuntime.localBuild(
+                    new File(app.getFilesDir(), "keys/apk.key"), game.versionName, signers[0].toCharsString());
+            if (game.splitNames != null && game.splitNames.length != 0) return new Incompatible();
+            if (!apk.equals(verified) && GameRuntime.matches(apk, RuntimeBuild.SIZE, RuntimeBuild.SHA256, local)) {
+                Log.i("GiantsUI", local ? "Verified local Giants build" : "Verified reference Giants library");
                 String libs = app.getApplicationInfo().nativeLibraryDir + File.pathSeparator
                         + apk + "!/" + GameRuntime.DIR;
                 loader = new PathClassLoader(app.getPackageCodePath(), libs, cl.getParent());
@@ -42,31 +51,19 @@ public final class GiantsFactory extends AppComponentFactory {
         } catch (PackageManager.NameNotFoundException | IOException | SecurityException e) {
             Log.w("GiantsUI", "Cannot verify the installed runtime", e);
         }
-        Log.i("GiantsUI", "Using standalone Giants for a different runtime");
-        return new Standalone();
+        return new Incompatible();
     }
 
-    // Leave other versions in their own Android sandbox, using Arkeyan's standard
-    // launch contract. Never inject the menu into an incompatible game.
-    public static final class Standalone extends Activity {
+    // Signal the waiting launcher, including during the installer's movie pass.
+    public static final class Incompatible extends Activity {
         @Override protected void onCreate(android.os.Bundle state) {
             super.onCreate(state);
-            Intent source = getIntent();
-            String exit = source.getStringExtra("exit_file");
-            try {
-                startActivity(new Intent().setClassName(GiantsActivity.GAME, "org.arkeyan.game.StartActivity")
-                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                        .putExtra("arguments", source.getStringArrayExtra("arguments"))
-                        .putExtra("environment", source.getStringArrayExtra("environment"))
-                        .putExtra("exit_file", exit));
-                android.widget.Toast.makeText(this, "This Giants version uses its own in-game menus.",
-                        android.widget.Toast.LENGTH_LONG).show();
-            } catch (android.content.ActivityNotFoundException | SecurityException e) {
-                Log.w("GiantsUI", "Standalone Giants unavailable", e);
-                android.widget.Toast.makeText(this, "Install Giants through Arkeyan first.",
-                        android.widget.Toast.LENGTH_LONG).show();
-                if (exit != null) try { new File(exit).createNewFile(); } catch (IOException ignored) {}
-            }
+            String exit = getIntent().getStringExtra("exit_file");
+            if (exit != null) try { new File(exit).createNewFile(); } catch (IOException ignored) {}
+            Log.w("GiantsUI", "Unsupported Giants installation");
+            android.widget.Toast.makeText(this,
+                    "This game cannot use the Giants menu. Rebuild Giants from your ISO in Giants Launcher.",
+                    android.widget.Toast.LENGTH_LONG).show();
             finish();
         }
     }

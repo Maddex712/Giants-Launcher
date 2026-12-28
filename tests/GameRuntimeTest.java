@@ -33,19 +33,43 @@ public final class GameRuntimeTest {
                 if (game != null) entry(out, GameRuntime.LIB, game, stored);
                 entry(out, extra, "unrelated", true);
             }
-            if (GameRuntime.matches(apk.toString(), 3, ABC) != expected)
+            if (GameRuntime.matches(apk.toString(), 3, ABC, false) != expected)
                 throw new AssertionError("Unexpected runtime decision for " + game + " with " + extra);
+            boolean validLocal = stored && game != null && !game.isEmpty()
+                    && !extra.startsWith("lib/") && !extra.contains("../") && !extra.startsWith("/")
+                    && !extra.endsWith(".so");
+            if (GameRuntime.matches(apk.toString(), 3, ABC, true) != validLocal)
+                throw new AssertionError("Unexpected local decision for " + game + " with " + extra);
         } finally {
             Files.deleteIfExists(apk);
         }
     }
 
     public static void main(String[] args) throws IOException {
+        Path file = Files.createTempFile("builder-test", ".key");
+        try {
+            Files.writeString(file, "format=1\nprivate=ignored\ncertificate=ABcd01\n");
+            if (!GameRuntime.localBuild(file.toFile(), "0.9.7", "abcd01")
+                    || GameRuntime.localBuild(file.toFile(), "0.9.7", "abcd02")
+                    || GameRuntime.localBuild(file.toFile(), "0.9.8", "abcd01")
+                    || GameRuntime.localBuild(file.toFile(), "0.9.7", null))
+                throw new AssertionError("Signer or version verification");
+            Files.writeString(file, "format=2\ncertificate=abcd01");
+            if (GameRuntime.localBuild(file.toFile(), "0.9.7", "abcd01"))
+                throw new AssertionError("Unknown format");
+        } finally {
+            Files.deleteIfExists(file);
+        }
+        if (GameRuntime.localBuild(file.toFile(), "0.9.7", "abcd01"))
+            throw new AssertionError("Missing builder certificate");
         check(true, "abc", true, "classes.dex");
         check(true, "abc", true, "META-INF/OTHER.EC");
         check(false, "abd", true, "classes.dex");
         check(false, "abcd", true, "classes.dex");
         check(false, "abc", false, "classes.dex");
+        check(false, "", true, "classes.dex");
+        check(false, "abc", true, "assets/plugin.so");
+        check(false, "abc", true, "/absolute");
         check(false, null, true, "classes.dex");
         check(false, "abc", true, "lib/arm64-v8a/libother.so");
         check(false, "abc", true, "../other");

@@ -27,7 +27,7 @@ The gallery worker reads the disc without changing it. It stages one batch at a 
 
 ## Compatibility
 
-| Component | Build 50 |
+| Component | Build 51 |
 | --- | --- |
 | Device | Android 9+ with an ARM64 user space and graphics drivers compatible with Arkeyan Giants |
 | Base launcher | [Arkeyan Launcher 0.10.1](https://github.com/mflr0/Arkeyan-Launcher/tree/997ebf32ac23c205324bde395bfc5a18f02fab3b) |
@@ -35,16 +35,18 @@ The gallery worker reads the disc without changing it. It stages one batch at a 
 | Menu source | [Forge 945b5dc](https://github.com/arkeyan-forge/forge/tree/945b5dc2818ab34ddb0d12c46eb8ab22169db89f) |
 | Launcher package | `dev.maddex.giants` |
 
-Android assigns a different install folder to each copy of the game. Build 50 asks Android for the current location at launch. It checks the actual uncompressed `lib/arm64-v8a/libgame.so` before loading it with the menu. The public APK targets SHA-256 `9472bf28fbc7d6f90ac722bdf210cba4ce884a38fca69b1012f13575d75967f0`. The game APK's signing key and install location can vary.
+The launcher asks Android for the installed Giants APK. An ISO build can have a different native file hash on each handheld. For Giants 0.9.7, the launcher checks Android’s current signing certificate against the certificate created by its own private builder. Keep the launcher installed when updating. Clearing its private data removes the signing key.
 
-Other game builds run in their own app with the standard Arkeyan menus. Grant storage access to that app too if prompted. The custom drawer, its solo controls, quick swap and launcher-specific chapter and movie hooks require the matching runtime. A local build can target another compatible binary, provided it exports the same Forge menu API and uses the same layout. Never build against an untrusted APK.
+For an existing game signed elsewhere, the public APK accepts the exact reference library with SHA-256 `9472bf28fbc7d6f90ac722bdf210cba4ce884a38fca69b1012f13575d75967f0`. Both paths require a single installed package with one uncompressed ARM64 game library. The launcher runs its own Java code and loads the custom drawer first. An unsupported game or a missing menu stops launch. Back up the shared Arkeyan folder before changing an existing installation.
+
+Newly built Giants APKs route their Android shortcut to Giants Launcher. Launching an older game's separate icon still uses that app's original code. Use **Giants Launcher → Play** after updating, or rebuild the game from the ISO to replace the shortcut.
 
 ## Build the launcher
 
-The scripts use macOS, Bash, Git, CMake, Ninja, Make, curl, zip, unzip, JDK 17, Android SDK platform 34, build tools 36.0.0, NDK 29.0.14206865 and ADB. Connect one device with USB debugging authorized. Make sure Giants already runs through Arkeyan with your own disc.
+The scripts use macOS, Python 3, Bash, Git, CMake, Ninja, Make, curl, zip, unzip, JDK 17, Android SDK platform 34, build tools 36.0.0, NDK 29.0.14206865 and ADB. Connect one device with USB debugging authorized. Make sure Giants already runs through Arkeyan with your own disc.
 
 ```sh
-git clone --branch v0.10.1-giants.50 https://github.com/Maddex712/Giants-Launcher.git
+git clone --branch v0.10.1-giants.51 https://github.com/Maddex712/Giants-Launcher.git
 cd Giants-Launcher
 git submodule update --init --depth 1
 git -C lib/XenonRecomp submodule update --init --depth 1
@@ -71,7 +73,7 @@ bash tools/giants-build.sh &&
 bash tools/giants-pack.sh private/launcher.apk private/game.apk
 ```
 
-The packager reuses the original launcher toolchain and kit, links the overlay against the native game library and records its size and SHA-256. The [gallery build](tools/gallery/README.md) downloads checksum-pinned build dependencies and compiles an ARM64 audio decoder. The first run creates a signing key and password in `private/`. Keep both backed up privately for future updates. A local build signed with your key cannot update an APK signed with a different key.
+The packager keeps the original native toolchain and replaces the kit’s game entry activities with a shortcut to the launcher. It updates the kit index, links the drawer against the reference game library and records its size and SHA-256. The [gallery build](tools/gallery/README.md) downloads checksum-pinned build dependencies and compiles an ARM64 audio decoder. The first run creates a signing key and password in `private/`. Keep both backed up privately for future updates. A local build signed with your key cannot update an APK signed with a different key.
 
 ### Install
 
@@ -83,7 +85,7 @@ zipalign -c -P 16 4 dist/Giants-Launcher.apk
 adb install --no-incremental -r dist/Giants-Launcher.apk
 ```
 
-Open **Giants Launcher** and select **Play**. Opening the standalone game icon skips the custom in-game menu. If an update changes the native game code, the launcher will use the standalone game until a compatible overlay is available.
+Open **Giants Launcher** and select **Play**.
 
 ## Prepare the preview library
 
@@ -91,11 +93,14 @@ The public APK does this automatically. See [Automatic gallery](#automatic-galle
 
 ## Verify the installation
 
-1. Start a disposable profile with copies of your figures.
+For a release check, start on an empty Android device or emulator. Select the ISO from the Android picker and complete both installation prompts. Open the generated Giants icon from Android Home. It should bring up Giants Launcher. Test the launcher icon separately.
+
+1. Start a disposable profile and create two Skylanders. Play with just the second one so the first has no game history. Confirm the wheel still offers the first figure.
 2. In Lineup, clear the Skylander, then add a different one. The accessory should remain in place.
 3. Start Giants through the launcher. Press Android Back, open Toy Box, clear the accessory and add it back. Verify both slots.
-4. Open Recent in the drawer and change characters. Quit to the launcher and check that Home reflects that choice.
-5. Switch back to your original profile and verify its own lineup.
+4. Resume. Hold View and aim at the first Skylander, then center the stick and release. Confirm that the equipped figure stayed on the portal.
+5. Hold View again and release while aiming at the other Skylander. Reopen the drawer to check the model and the active figure. Quit to the launcher and check that Home reflects that choice.
+6. Switch back to your original profile and verify its own lineup.
 
 To check the native library matching rules without an Android device, run these commands with JDK 17.
 
@@ -105,11 +110,17 @@ javac --release 11 -d build-android/runtime-tests android/src/org/arkeyan/launch
 java -cp build-android/runtime-tests org.arkeyan.launcher.GameRuntimeTest
 ```
 
+Check the entry activities after packaging. To verify the game shortcut too, pass the installed game APK from the fresh test as the optional second argument.
+
+```sh
+python3 tests/giants_iso_menu_test.py dist/Giants-Launcher.apk
+```
+
 For the source-level Odin checks, run `bash tools/giants-test-odin.sh` with the NDK, device, caches and save fixtures ready. The script builds temporary test binaries and removes them after a successful run.
 
 ## Recovery
 
-- **No game or custom menu** — Verify the game package and version. Check storage access and the disc location. If the standalone game opens, see [Compatibility](#compatibility).
+- **No game or custom menu** — Verify the game package and version. Check storage access and the disc location. For games built outside this launcher, see [Compatibility](#compatibility).
 - **Missing models** — Check the selected ISO, available storage and the gallery status in General. Use Repair to rebuild locally.
 - **Update rejected** — Check the signing certificate. Keep your data backed up and use the same launcher key for updates.
 - **Old portal assignments** — The first solo conversion keeps a copy of the previous portal file beside it. Changing a slot leaves the figure file intact.

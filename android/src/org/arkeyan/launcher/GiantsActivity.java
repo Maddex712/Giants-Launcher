@@ -158,23 +158,15 @@ public final class GiantsActivity extends SDLActivity {
             if (!apk.equals(getIntent().getStringExtra("verifiedGame")))
                 throw new IllegalStateException("Giants was updated. Please launch it again.");
             library = apk + "!/" + GameRuntime.LIB;
-            try {
-                System.loadLibrary("giantsui");
-                customMenu=true;
-                android.util.Log.i("GiantsUI", "Loaded Giants menu");
-            } catch (UnsatisfiedLinkError e) {
-                android.util.Log.e("GiantsUI", "Menu unavailable", e);
-            }
+            // Load the drawer before resolving the game's menu symbols. SDL stops
+            // startup on a link error so there is no stock gameplay fallback.
+            System.loadLibrary("giantsui");
             System.load(library);
             System.loadLibrary("giantsback");
             linked = bindMenu(library);
-            android.util.Log.i("GiantsUI", "Game menu linked=" + linked + " custom=" + customMenu);
-            if (!linked || !customMenu) {
-                android.util.Log.w("Giants", "Menu support differs from the installed game");
-                runOnUiThread(() -> android.widget.Toast.makeText(this,
-                    "Menu version mismatch. Use the game menu key to open, B to close. Rebuild with this game version.",
-                    android.widget.Toast.LENGTH_LONG).show());
-            }
+            if (!linked) throw new UnsatisfiedLinkError("Giants menu unavailable. Rebuild from your ISO.");
+            customMenu = true;
+            android.util.Log.i("GiantsUI", "Game menu linked=true custom=true");
         } catch (PackageManager.NameNotFoundException e) {
             throw new IllegalStateException("Install Giants first.", e);
         }

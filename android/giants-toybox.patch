@@ -1978,7 +1978,7 @@
                  std::string points = std::to_string(item.points) + " G";
                  TextMiddle(g_black, 14, b.x - 16 - Measure(g_black, 14, points).x, medal.y,
                      open ? Look::Accent : Colour::TextDim, points);
-@@ -5178,7 +5654,42 @@
+@@ -5178,7 +5654,47 @@
          void DrawWheel(Model& model)
          {
              WheelState& w = model.wheel;
@@ -2005,6 +2005,11 @@
 +                const auto& hero=model.figures[f];
 +                ElementIconAt(hero.toy,nullptr,{53,y},32);
 +                TextMiddle(g_black,20,81,y,j==w.aimed?Look::Gold:Look::Text,Fit(g_black,20,giants_copy::label(hero,model.figures)+" "+model.FigureName(hero),210));
++            }
++            if (!shown) {
++                TextCentered(g_black,21,{162,218},Look::Gold,"No other Skylanders");
++                TextCentered(g_bold,18,{162,254},Ice,"Open Toy Box to add one");
++                TextCentered(g_bold,18,{162,282},Ice,"or press Y to see all.");
 +            }
 +            if (preview)
 +            {
@@ -2510,6 +2515,34 @@
              snprintf(text, sizeof(text),
                  L("%d blank figures moved to the trash", "%d figurines vierges mises à la corbeille"), moved);
              Toast(text);
+@@ -5014,6 +4933,27 @@
+             SetWheel(game, s.seat.id, wheel.places);
+         for (const WheelPlace& place : wheel.places)
+             wheel.figures.push_back(place.file.empty() ? -1 : FindFigure(collection::PathOf(place.file)));
++        // A new profile can have figures but no play history. Suggest eligible
++        // figures only when the wheel has no alternative. Leave saved places,
++        // pins and explicit skips alone, including when the player cancels.
++        if (game == "giants" && PlayerSeat(s) && !realPortal && !s.physical && SeatWritable(wheel.seat) &&
++            std::none_of(wheel.figures.begin(), wheel.figures.end(),
++                [&](int i) { return i >= 0 && figures[i].path != s.path; }))
++        {
++            auto slot = wheel.figures.begin();
++            for (int i = 0; i < int(figures.size()); ++i)
++            {
++                slot = std::find(slot, wheel.figures.end(), -1);
++                if (slot == wheel.figures.end())
++                    break;
++                const Figure& f = figures[i];
++                if (!WheelPossible(f) || !Accepts(s, f) || SeatOf(f.path) >= 0 || f.realCopy || CardBusy(f) ||
++                    f.state == figures::AreaState::Damaged ||
++                    std::find(skipped.begin(), skipped.end(), f.file) != skipped.end())
++                    continue;
++                *slot++ = i;
++            }
++        }
+         wheel.aimed = -1;
+         screen = Screen::Wheel;
+         open = true;
 --- a/menu.cpp
 +++ b/menu.cpp
 @@ -9,12 +9,20 @@
