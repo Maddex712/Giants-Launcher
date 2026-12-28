@@ -19,7 +19,16 @@
 
 Pick up where you left off with your last Skylander waiting on the portal. Turn a figure to see its gear, look up the stars you missed in a chapter, or swap in a favorite without leaving the game.
 
-![Home with Thumpback on the portal](docs/images/home.png)
+<p align="center">
+  <a href="https://github.com/Maddex712/Giants-Launcher/releases/download/v0.10.1-giants.52/Giants-Launcher-Portal-Master.mp4"><img src="docs/images/portal-master.webp" width="23%" alt="Portal Master trailer preview. Download the full video with sound."></a>
+  <a href="docs/images/home.png"><img src="docs/images/home.png" width="73%" alt="Home with Thumpback on the portal"></a>
+</p>
+
+<div align="center">
+
+**[Portal Master trailer with sound (15s, MP4)](https://github.com/Maddex712/Giants-Launcher/releases/download/v0.10.1-giants.52/Giants-Launcher-Portal-Master.mp4)** · [English captions](https://github.com/Maddex712/Giants-Launcher/releases/download/v0.10.1-giants.52/Giants-Launcher-Portal-Master.srt)
+
+</div>
 
 [Watch the silent gameplay demo](https://github.com/Maddex712/Giants-Launcher/releases/download/v0.10.1-giants.52/Giants-Launcher-52-demo.mp4) · [Handheld compatibility](docs/setup.md#compatibility) · [Moving from a previous build](docs/setup.md#updating)
 
