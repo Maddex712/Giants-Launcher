@@ -24,6 +24,4 @@ cp "$src"/{draw.cpp,look.h,model.cpp} "$d/"
 } > "$d/menu.cpp"
 patch -s -d "$d" -p1 < android/giants-toybox.patch
 unzip -p "$1" lib/arm64-v8a/libgame.so > "$b/libgame.so"
-app=$(adb shell pm path org.arkeyan.game.giants | head -1 | cut -d: -f2 | tr -d '\r')
-[[ "$app" == /data/app/*/base.apk ]]
-"$bin/aarch64-linux-android28-clang++" -std=c++20 -O2 -fPIC -Isrc -I$b -Ibuild-android/forge-giants/runtime -Ilib/SDL/include -Ilib/imgui -Ilib/stb -shared -static-libstdc++ -Wl,--no-undefined -Wl,-z,max-page-size=16384 -Wl,-rpath,"$app!/lib/arm64-v8a" "$d/draw.cpp" "$d/model.cpp" "$d/menu.cpp" "$b/libgame.so" -o "$2"
+"$bin/aarch64-linux-android28-clang++" -std=c++20 -O2 -fPIC -Isrc -I$b -Ibuild-android/forge-giants/runtime -Ilib/SDL/include -Ilib/imgui -Ilib/stb -shared -static-libstdc++ -Wl,--no-undefined -Wl,-z,max-page-size=16384 "$d/draw.cpp" "$d/model.cpp" "$d/menu.cpp" "$b/libgame.so" -o "$2"

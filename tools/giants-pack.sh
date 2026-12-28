@@ -15,13 +15,16 @@ if [[ ! -e "$w/pack/assets/kit.zip" ]]; then
   "$bt/aapt" dump badging "$stock" | grep -E "^package: name='org.arkeyan.launcher'.*versionName='0.10.1'" >/dev/null
   unzip -oq "$stock" 'lib/arm64-v8a/*.so' assets/kit.zip -x 'lib/arm64-v8a/libmain.so' -d "$w/pack"
 fi
-# Trust only the installed game signed by the same key as the local game APK.
-signer=$("$bt/apksigner" verify --print-certs "${2:-../original/game.apk}" | awk '/Signer #1 certificate SHA-256 digest:/ {print $NF}')
-[[ "$signer" =~ ^[0-9a-f]{64}$ ]]
-printf 'package org.arkeyan.launcher; final class GameSigner { static final byte[] SHA256 = {%s}; }\n' "$(echo "$signer" | sed 's/../(byte)0x&,/g')" > "$w/GameSigner.java"
+# Pin the native code used to link the menu, independent of device and signing key.
+"$bt/apksigner" verify "${2:-../original/game.apk}"
+rm -f "$w/classes/org/arkeyan/launcher/GameSigner.class" "$w/GameSigner.java"
 "$ndk/toolchains/llvm/prebuilt/darwin-x86_64/bin/aarch64-linux-android28-clang++" -std=c++17 -O2 -fPIC -shared -static-libstdc++ -Wl,-z,max-page-size=16384 -Ilib/SDL/include android/giants_back.cpp -ldl -o "$w/pack/lib/arm64-v8a/libgiantsback.so"
 bash tools/giants-ui.sh "${2:-../original/game.apk}" "$w/pack/lib/arm64-v8a/libgiantsui.so"
-javac -nowarn --release 11 -encoding utf-8 -classpath "$jar" -d "$w/classes" lib/SDL/android-project/app/src/main/java/org/libsdl/app/*.java android/src/org/arkeyan/launcher/*.java "$w/GameSigner.java"
+runtime="$b/odin/libgame.so"
+sha=$(shasum -a 256 "$runtime" | cut -d' ' -f1)
+[[ "$sha" =~ ^[0-9a-f]{64}$ ]]
+printf 'package org.arkeyan.launcher; final class RuntimeBuild { static final long SIZE = %sL; static final String SHA256 = "%s"; }\n' "$(wc -c < "$runtime" | tr -d ' ')" "$sha" > "$w/RuntimeBuild.java"
+javac -nowarn --release 11 -encoding utf-8 -classpath "$jar" -d "$w/classes" lib/SDL/android-project/app/src/main/java/org/libsdl/app/*.java android/src/org/arkeyan/launcher/*.java "$w/RuntimeBuild.java"
 find "$w/classes" -name '*.class' -print0 | xargs -0 "$bt/d8" --release --min-api 28 --lib "$jar" --output "$w/pack"
 mkdir -p "$w/res"
 cp -R android/res/. "$w/res/"
@@ -29,7 +32,7 @@ if [[ -f private/giants-icon.png ]]; then
   cp private/giants-icon.png "$w/res/mipmap-xxxhdpi/ic_launcher.png"
 fi
 "$bt/aapt2" compile --dir "$w/res" -o "$w/res.zip"
-"$bt/aapt2" link -o "$w/base.apk" -I "$jar" --manifest android/AndroidManifest.xml -R "$w/res.zip" --version-code "$(( $(date +%s) - 1735689600 ))" --version-name "0.10.1-giants.48"
+"$bt/aapt2" link -o "$w/base.apk" -I "$jar" --manifest android/AndroidManifest.xml -R "$w/res.zip" --version-code "$(( $(date +%s) - 1735689600 ))" --version-name "0.10.1-giants.49"
 "$ndk/toolchains/llvm/prebuilt/darwin-x86_64/bin/llvm-strip" -o "$w/pack/lib/arm64-v8a/libmain.so" "$b/libmain.so"
 (cd "$w/pack" && zip -q -1 "$w/base.apk" classes.dex lib/arm64-v8a/lib{arkeyan-builder,clang,dxcompiler,giantsback,giantsui,lld-gnu-ld,main,xenonrecomp,xenosrecomp}.so && zip -q -0 "$w/base.apk" assets/kit.zip)
 "$bt/zipalign" -f -P 16 4 "$w/base.apk" "$w/aligned.apk"

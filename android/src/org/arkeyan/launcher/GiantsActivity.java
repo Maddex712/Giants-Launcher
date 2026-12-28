@@ -154,9 +154,10 @@ public final class GiantsActivity extends SDLActivity {
     @Override public void loadLibraries() {
         try {
             PackageManager pm = getPackageManager();
-            if (!pm.hasSigningCertificate(GAME, GameSigner.SHA256, PackageManager.CERT_INPUT_SHA256))
-                throw new SecurityException("The installed Giants signer changed. Rebuild with your updated game APK.");
-            library = pm.getApplicationInfo(GAME, 0).sourceDir + "!/lib/arm64-v8a/libgame.so";
+            String apk = pm.getApplicationInfo(GAME, 0).sourceDir;
+            if (!apk.equals(getIntent().getStringExtra("verifiedGame")))
+                throw new IllegalStateException("Giants was updated. Please launch it again.");
+            library = apk + "!/" + GameRuntime.LIB;
             try {
                 System.loadLibrary("giantsui");
                 customMenu=true;
@@ -167,6 +168,7 @@ public final class GiantsActivity extends SDLActivity {
             System.load(library);
             System.loadLibrary("giantsback");
             linked = bindMenu(library);
+            android.util.Log.i("GiantsUI", "Game menu linked=" + linked + " custom=" + customMenu);
             if (!linked || !customMenu) {
                 android.util.Log.w("Giants", "Menu support differs from the installed game");
                 runOnUiThread(() -> android.widget.Toast.makeText(this,

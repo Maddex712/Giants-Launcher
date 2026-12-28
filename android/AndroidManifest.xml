@@ -23,7 +23,8 @@
         <package android:name="org.arkeyan.game.superchargers" />
         <package android:name="org.arkeyan.game.imaginators" />
     </queries>
-    <application android:label="Giants Launcher" android:icon="@mipmap/ic_launcher" android:extractNativeLibs="true"
+    <application android:appComponentFactory="org.arkeyan.launcher.GiantsFactory"
+        android:label="Giants Launcher" android:icon="@mipmap/ic_launcher" android:extractNativeLibs="true"
         android:hardwareAccelerated="true" android:requestLegacyExternalStorage="true" android:allowBackup="false"
         android:theme="@android:style/Theme.NoTitleBar.Fullscreen">
         <activity android:name="org.arkeyan.launcher.GiantsActivity" android:exported="false"
