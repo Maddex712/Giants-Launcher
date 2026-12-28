@@ -6,7 +6,11 @@ The last applicable tier in a group wins. Other groups remain independent.
 
 from pathlib import Path
 import numpy as np
-from scipy.spatial.transform import Rotation
+import os
+if os.getenv('GIANTS_GALLERY_BIN'):
+    from giants_animation import Rotation
+else:
+    from scipy.spatial.transform import Rotation
 
 # Base physics model IDs, followed by (condition, replacement IDs).
 # IDs are local to a character, *not* indices into a shared mesh library.

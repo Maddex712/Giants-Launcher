@@ -32,6 +32,29 @@ import org.libsdl.app.SDLActivity;
 public class LauncherActivity extends SDLActivity {
     // SDL on Android cannot open a folder and returns content URIs for
     // individual files. Keep transfers local to storage the game can read.
+    private final Gallery gallery = new Gallery();
+
+    public void buildGallery(String disc, String cache, boolean repair) {
+        gallery.start(getApplicationContext(), disc, cache, repair);
+    }
+
+    // Recent and Downloads can return media IDs instead of filesystem paths.
+    // Resolve only readable local files. A pipe or cloud document is not a disc.
+    public String localDiscPath(String document) {
+        Uri uri = Uri.parse(document);
+        if (!"content".equals(uri.getScheme())) return "";
+        try (android.os.ParcelFileDescriptor fd = getContentResolver().openFileDescriptor(uri, "r")) {
+            if (fd == null) return "";
+            String link = Os.readlink("/proc/self/fd/" + fd.getFd());
+            File file = new File(link).getCanonicalFile();
+            if (file.getPath().startsWith("/storage/") && file.isFile() && file.canRead())
+                return file.getPath();
+        } catch (IOException | ErrnoException | RuntimeException ignored) {}
+        return "";
+    }
+
+    public String galleryProgress() { return gallery.status(); }
+
     private static final int TRANSFER_REQUEST = 6142;
     private volatile String[] transferResult = new String[0];
 
@@ -91,6 +114,7 @@ public class LauncherActivity extends SDLActivity {
 
     @Override protected void onDestroy() {
         transferResult = new String[0];
+        gallery.stop();
         super.onDestroy();
     }
 

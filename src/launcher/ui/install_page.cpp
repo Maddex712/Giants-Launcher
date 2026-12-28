@@ -800,6 +800,7 @@ namespace launcher_ui
 
         DrawInstallTitle(progress, left, width);
 
+
         DrawInstallProgress(list, progress.state == InstallProgress::State::Running, width);
 
         DrawInstallChecklist(list, progress, left, width);
@@ -831,6 +832,13 @@ namespace launcher_ui
                                           ? N_("INSTALLING THE GAME")
                                           : N_("UPDATING THE GAME")); // a built game being rebuilt is an update
         const ImVec2 titleAt = ImGui::GetCursorScreenPos();
+        if (progress.state == State::Running && !m_giants.galleryWork.empty())
+        {
+            const std::string gallery = "Gallery   ·   " + m_giants.galleryWork;
+            ImGui::SetCursorScreenPos({left + width * .48f, titleAt.y});
+            ui::Text(ui::TextStyle::Caption, gallery.c_str(), ui::color::InkSoft, width * .52f);
+            ImGui::SetCursorScreenPos(titleAt);
+        }
         ui::Text(ui::TextStyle::Title, title, failed ? ui::color::Danger : ui::color::Ink,
             width - (failed || interrupted ? ui::height::Normal + ui::space::S : 0));
         const float titleBottom = ImGui::GetCursorPosY();
@@ -955,6 +963,13 @@ namespace launcher_ui
             bool current = int(i) == list.current;
             if (((failed || interrupted) && list.current < 0) || ((m_s->installLog || fold) && !current))
                 continue;
+            // Keep the actions visible on a handheld. Show the current step in context.
+            if (running && !m_s->installLog && list.rows.size() > 6)
+            {
+                const int first = std::clamp(list.current - 2, 0, int(list.rows.size()) - 6);
+                if (int(i) < first || int(i) >= first + 6)
+                    continue;
+            }
             DrawInstallStep(row, current, running, left, width);
         }
     }

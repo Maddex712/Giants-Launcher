@@ -324,6 +324,8 @@ namespace launcher_ui
         if (press(ImGuiKey_GamepadDpadDown) || press(ImGuiKey_DownArrow))
             sel = (sel + 2) % 8;
         auto slot = SlotStatus(m_s);
+        if (m_s->disc == DiscState::Verifying)
+            slot.text = m_s->verify.Stage() + "…";
         bool running = !m_session.Running().empty();
         const char* titles[] = { "Giants settings", "Launcher options", "Toy Box", "Profiles", "Achievements",
             "Saves & backups", "Portal settings",
@@ -381,7 +383,8 @@ namespace launcher_ui
                 }
             }
         }
-        c.txt(480, 511, 17, "D-pad to move     ·     A to open     ·     B to return", soft, .5f);
+        c.txt(480, 511, 17, m_giants.galleryWork.empty() ? "D-pad to move     ·     A to open     ·     B to return"
+            : "Gallery   ·   " + m_giants.galleryWork, soft, .5f);
     }
 
     void App::DrawPresets()
@@ -3132,13 +3135,26 @@ namespace launcher_ui
             const bool running = !m_session.Running().empty();
             const auto state = SlotStatus(m_s);
             const bool ready = state.state == SlotState::Ready || state.state == SlotState::UpdateAvailable;
-            if (c.action(71, 332, 158, "A", running ? "Resume" : ready ? "Play" : "Game hub", true) || accept)
+            const bool choose = state.state == SlotState::NoDisc || state.state == SlotState::DiscGone;
+            const bool install = state.state == SlotState::ReadyToInstall;
+            if (c.action(71, 332, 158, "A", running ? "Resume" : ready ? "Play" : choose ? "Select ISO"
+                    : install ? "Install" : "Game hub", true) || accept)
             {
                 StopCue();
                 if (running)
                 {
                     if (!m_session.Show())
                         Toast("Return to Giants from Android Recents.");
+                }
+                else if (choose)
+                {
+                    GoTo(Page::Play);
+                    Browse();
+                }
+                else if (install)
+                {
+                    GoTo(Page::Play);
+                    StartInstall();
                 }
                 else if (!ready)
                     GoTo(Page::Play);
@@ -3178,6 +3194,7 @@ namespace launcher_ui
             }
             c.txt(225, 404, 18,
                 v.saveError        ? v.saveStatus
+                : !v.galleryWork.empty() ? v.galleryWork
                 : ready || running ? progress
                                    : state.text,
                 v.saveError ? gold : ink, .5f, 411);

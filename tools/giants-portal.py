@@ -6,8 +6,11 @@ from pathlib import Path
 import re, struct, sys, subprocess, tempfile, collections, os
 import numpy as np
 from PIL import Image
-from scipy.spatial.transform import Rotation
-from soulstruct.havok.spline_compression import SplineCompressedAnimationData
+if os.getenv("GIANTS_GALLERY_BIN"):
+    from giants_animation import Rotation, decode
+else:
+    from scipy.spatial.transform import Rotation
+    from soulstruct.havok.spline_compression import SplineCompressedAnimationData
 
 root = Path("private/models")
 out = Path("private/portal")
@@ -165,25 +168,28 @@ def animate(h, sk):
     d, ref = fix(h)
     assert u(d + 216) == 3 and u(d + 224) <= len(parents)
     z = ref[324] + d
-    s = SplineCompressedAnimationData(
-        list(b[z : z + u(d + 328)]), u(d + 224), u(d + 252), False
-    )
-    frames = s.to_interleaved_transforms(u(d + 248), u(d + 256))
-    x = np.array(
-        [
+    if os.getenv("GIANTS_GALLERY_BIN"):
+        x = decode(b[z:z + u(d+328)], u(d+224), u(d+252), u(d+248), u(d+256))
+    else:
+        s = SplineCompressedAnimationData(
+            list(b[z : z + u(d + 328)]), u(d + 224), u(d + 252), False
+        )
+        frames = s.to_interleaved_transforms(u(d + 248), u(d + 256))
+        x = np.array(
             [
-                (
-                    list(t.translation.data)
-                    + [0]
-                    + list(t.rotation.data)
-                    + list(t.scale.data)
-                    + [0]
-                )
-                for t in row
+                [
+                    (
+                        list(t.translation.data)
+                        + [0]
+                        + list(t.rotation.data)
+                        + list(t.scale.data)
+                        + [0]
+                    )
+                    for t in row
+                ]
+                for row in frames
             ]
-            for row in frames
-        ]
-    )
+        )
     mapping = np.frombuffer(b, ">i2", u(d + 224), d + max(ref.values()))
     assert (
         min(mapping) >= 0
@@ -598,6 +604,12 @@ def bake(f, performance=0):
         wardrobe(f, 2000 + key, sk, anim, mid, extent, chunks, colors, mats)
         write_parts(f, key, chunks, colors, mats, mid, extent, out / f"{key}.demo")
         return
+    if "--gallery" in sys.argv:
+        import giants_equipment
+        write_parts(f, key, chunks, colors, mats, mid, extent, out / f"{key}.portal")
+        wardrobe(f, key, sk, anim, mid, extent, chunks, colors, mats)
+        giants_equipment.bake(globals(), f, key, tid, edition, anim, sk, mid, extent, chunks, mats)
+        return key
     if "--equipment" in sys.argv:
         import giants_equipment
 
@@ -616,9 +628,17 @@ def write_parts(f, tid, chunks, colors, mats, mid, extent, destination):
     with tempfile.TemporaryDirectory() as tmp, destination.with_suffix(".tmp").open(
         "wb"
     ) as stream:
-        log = subprocess.check_output(
-            ["private/giants-textures", str(f), tmp], text=True
-        )
+        if os.getenv("GIANTS_GALLERY_BIN"):
+            # The same archive supplies the figure, hats, motions and every tier.
+            tmp = Path("private/textures")
+            tmp.mkdir(exist_ok=True)
+            index = tmp / "index"
+            if not index.exists():
+                index.write_text(subprocess.check_output(
+                    [Path(os.environ["GIANTS_GALLERY_BIN"]) / "libgallery-textures.so", f, tmp], text=True))
+            log = index.read_text()
+        else:
+            log = subprocess.check_output(["private/giants-textures", str(f), tmp], text=True)
         dims = {
             int(a): (int(w), int(h))
             for a, w, h, *_ in [row.split() for row in log.splitlines()]

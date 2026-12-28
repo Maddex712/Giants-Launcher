@@ -7,67 +7,76 @@ Only reads the necessary sectors. Writes WAVs to private/cues for local use.
 
 import struct, subprocess, sys, pathlib, re, shlex
 
-sys.path.insert(0, "lib/forge/tools/shaders")
-import xdvdfs
-import giants_extract as iga
+import os
+native = os.getenv("GIANTS_GALLERY_BIN")
+ffmpeg = str(pathlib.Path(native) / "libgallery-audio.so") if native else "ffmpeg"
+if native:
+    ambient = "--ambient" in sys.argv
+    out = pathlib.Path("private/ambient" if ambient else "private/cues")
+    out.mkdir(parents=True, exist_ok=True)
+    # files, entries and entry are supplied by the shared ISO reader.
+else:
+    sys.path.insert(0, "lib/forge/tools/shaders")
+    import xdvdfs
+    import giants_extract as iga
 
-ambient = "--ambient" in sys.argv
-if ambient:
-    sys.argv.remove("--ambient")
-iso = (
-    sys.argv[1]
-    if len(sys.argv) > 1
-    else subprocess.check_output(
-        ["adb", "shell", "ls /sdcard/Roms/xb360/*Giants*.iso"], text=True
-    ).strip()
-)
-if not iso.endswith(".iso") or "\n" in iso:
-    raise SystemExit("Supply one Giants ISO path on the device.")
-
-
-class Disc:
-    def seek(self, o):
-        self.o = o
-
-    def read(self, n):
-        cmd = f"dd if={shlex.quote(iso)} bs=2048 skip={self.o // 2048} count={(n + self.o % 2048 + 2047) // 2048} 2>/dev/null"
-        data = subprocess.check_output(["adb", "exec-out", cmd])
-        return data[self.o % 2048 : self.o % 2048 + n]
-
-
-f = Disc()
-
-base = xdvdfs.find_partition(f)
-f.seek(base + 32 * 2048 + 20)
-listing = []
-xdvdfs.walk(f, base, *struct.unpack("<II", f.read(8)), "", listing)
-files = {name.lower(): (base + sector * 2048, n) for name, n, sector in listing if n}
-out = pathlib.Path("private/ambient" if ambient else "private/cues")
-out.mkdir(parents=True, exist_ok=True)
+    ambient = "--ambient" in sys.argv
+    if ambient:
+        sys.argv.remove("--ambient")
+    iso = (
+        sys.argv[1]
+        if len(sys.argv) > 1
+        else subprocess.check_output(
+            ["adb", "shell", "ls /sdcard/Roms/xb360/*Giants*.iso"], text=True
+        ).strip()
+    )
+    if not iso.endswith(".iso") or "\n" in iso:
+        raise SystemExit("Supply one Giants ISO path on the device.")
 
 
-def entries(path):
-    pos, n = files[path]
-    f.seek(pos)
-    head = f.read(min(n, 65536))
-    ents = iga.iga_entries(head)
-    if not ents:
-        return
-    offs, names = struct.unpack_from("<II", head, 28)
-    f.seek(pos + offs)
-    names = f.read(names)
-    for i, (o, len_, flag) in enumerate(ents):
-        start = struct.unpack_from("<I", names, i * 4)[0]
-        name = names[start:].split(b"\0", 1)[0].decode("latin-1")
-        yield name, pos + o, len_, flag
+    class Disc:
+        def seek(self, o):
+            self.o = o
+
+        def read(self, n):
+            cmd = f"dd if={shlex.quote(iso)} bs=2048 skip={self.o // 2048} count={(n + self.o % 2048 + 2047) // 2048} 2>/dev/null"
+            data = subprocess.check_output(["adb", "exec-out", cmd])
+            return data[self.o % 2048 : self.o % 2048 + n]
 
 
-def entry(pos, n, flag):
-    f.seek(pos)
-    data = f.read(n)
-    if flag == 0xFFFFFFFF:
-        return data
-    return iga.unpack(lambda o, n: data[o : o + n], 0, n)
+    f = Disc()
+
+    base = xdvdfs.find_partition(f)
+    f.seek(base + 32 * 2048 + 20)
+    listing = []
+    xdvdfs.walk(f, base, *struct.unpack("<II", f.read(8)), "", listing)
+    files = {name.lower(): (base + sector * 2048, n) for name, n, sector in listing if n}
+    out = pathlib.Path("private/ambient" if ambient else "private/cues")
+    out.mkdir(parents=True, exist_ok=True)
+
+
+    def entries(path):
+        pos, n = files[path]
+        f.seek(pos)
+        head = f.read(min(n, 65536))
+        ents = iga.iga_entries(head)
+        if not ents:
+            return
+        offs, names = struct.unpack_from("<II", head, 28)
+        f.seek(pos + offs)
+        names = f.read(names)
+        for i, (o, len_, flag) in enumerate(ents):
+            start = struct.unpack_from("<I", names, i * 4)[0]
+            name = names[start:].split(b"\0", 1)[0].decode("latin-1")
+            yield name, pos + o, len_, flag
+
+
+    def entry(pos, n, flag):
+        f.seek(pos)
+        data = f.read(n)
+        if flag == 0xFFFFFFFF:
+            return data
+        return iga.unpack(lambda o, n: data[o : o + n], 0, n)
 
 
 def decode(bank, target):
@@ -122,7 +131,7 @@ def decode(bank, target):
     wav = chunk(b"RIFF", b"WAVE" + chunk(b"fmt ", fmt) + chunk(b"data", data))
     subprocess.run(
         [
-            "ffmpeg",
+            ffmpeg,
             "-hide_banner",
             "-v",
             "error",
@@ -228,7 +237,7 @@ for name, *args in entries("/level/title.arc"):
     decode(entry(*args), "logo-out.wav")
     subprocess.run(
         [
-            "ffmpeg",
+            ffmpeg,
             "-loglevel",
             "error",
             "-y",

@@ -636,7 +636,9 @@ namespace launcher_ui
             int pendingFocus=-1,pendingRender=-1;
             int hintFor=-1,preset=-1;
             uint64_t presetUntil=0;
-            std::string galleryStatus;
+            std::string galleryStatus, galleryWork;
+            uint64_t galleryPoll = 0;
+            bool galleryPending = false;
             bool fromMuseum=false, requestHats=false, museumHats=false;
             int compareId=-1,compareHat=-1;
             GiantsPortal::View comparisonView{};

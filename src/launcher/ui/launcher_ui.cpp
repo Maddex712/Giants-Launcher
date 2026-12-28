@@ -219,12 +219,14 @@ namespace launcher_ui
         // The picker answers with a document URI; Arkeyan-Builder needs the file's path.
         if (!result.path.empty())
         {
-            const std::string path = androidapp::PathFromDocumentUri(result.path);
+            std::string path = androidapp::PathFromDocumentUri(result.path);
+            if (path.empty())
+                path = androidapp::LocalDiscPath(result.path);
             if (path.empty())
             {
                 SDL_Log("launcher: no path for the picked %s", result.path.c_str());
                 SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, game.name,
-                    Tr("Can't open this file from here. Choose it in your device's storage, not in Recent."), window);
+                    Tr("Select the local ISO from internal storage or your SD card."), window);
             }
             return path;
         }
@@ -1279,6 +1281,13 @@ namespace launcher_ui
         if (!SaveConfig())
             Toast(Tr("Couldn't save the settings"), ui::ToastKind::Error);
         m_s->verify.StartScenes(m_s->discPath, m_s->game.id);
+#if defined(__ANDROID__)
+        if (std::string_view(m_s->game.id) == "giants" && !m_s->fromCopy)
+        {
+            androidapp::BuildGallery(m_s->discPath, datadir::Text(GameDataFolder("giants") / "launcher-cache"));
+            m_giants.galleryPending = true;
+        }
+#endif
         m_s->disc = DiscState::Ready;
         WantDiscCheck();
         RefreshInstall();
@@ -1515,6 +1524,35 @@ namespace launcher_ui
 
     void App::PollGame()
     {
+#if defined(__ANDROID__)
+        if (m_giants.galleryPending && SDL_GetTicks() >= m_giants.galleryPoll)
+        {
+            auto& v = m_giants;
+            v.galleryPoll = SDL_GetTicks() + 400;
+            const auto label = androidapp::GalleryProgress();
+            if (label != v.galleryWork)
+            {
+                // Invalidate failed texture loads once backgrounds and models become available.
+                if (label.starts_with("Skylanders") && !v.galleryWork.starts_with("Skylanders"))
+                    v.resetGallery = true;
+                if (label.starts_with("Hats") && !v.galleryWork.starts_with("Hats"))
+                    v.resetGallery = true;
+                v.galleryWork = label;
+            }
+            if (label == "Gallery ready" || label.find("Retry") != std::string::npos || label.starts_with("Storage low"))
+            {
+                v.galleryPending = false;
+                v.resetGallery = true;
+                if (label == "Gallery ready")
+                {
+                    v.galleryWork.clear();
+                    v.galleryStatus = label;
+                }
+                else
+                    v.galleryStatus = label;
+            }
+        }
+#endif
         // Defer destruction until the frame which requested Play has been submitted.
         if(m_giants.resetGallery){
             auto& gallery=m_giants;
@@ -1943,7 +1981,11 @@ namespace launcher_ui
             m_window, m_s->game, m_s->discPath.empty() ? SettingGet(m_config, m_s->game.id, "iso") : m_s->discPath);
         if (!path.empty())
         {
-            if (m_firstSetup)
+            if (m_firstSetup
+#if defined(__ANDROID__)
+                || std::string_view(m_s->game.id) == "giants"
+#endif
+            )
                 m_autoInstall.insert(path);
             StartVerify(path);
         }
@@ -2522,6 +2564,20 @@ namespace launcher_ui
         ui::SectionHeader("Local gallery");
         if(ui::BeginSettings("##gallerycheck")){
             auto& v=m_giants;
+#if defined(__ANDROID__)
+            ui::SettingRow("Prepare from disc", v.galleryWork.empty() ?
+                "Rebuild models, hats, clips and sounds from your Giants ISO." : v.galleryWork.c_str());
+            if (ui::Button("Repair") && !v.galleryPending)
+            {
+                if (m_s->disc == DiscState::Ready && !m_s->fromCopy)
+                {
+                    androidapp::BuildGallery(m_s->discPath, datadir::Text(GameDataFolder("giants") / "launcher-cache"), true);
+                    v.galleryPending = true;
+                }
+                else
+                    Toast("Choose your Giants ISO in the Game hub first.");
+            }
+#endif
             ui::SettingRow("Check previews",v.galleryStatus.empty()?
                 "Check gallery version and counts. Retry unavailable previews.":v.galleryStatus.c_str());
             if(ui::Button("Check now")){
@@ -2543,7 +2599,7 @@ namespace launcher_ui
                 v.galleryStatus=fmt::format("{}   ·   {} models   ·   {} hats   ·   {} motions   ·   {} poses",
                     valid?"Giants v8":"Unknown gallery",bodies,hats,moves,poses);
                 if(!valid||bodies!=67||hats!=96||moves!=97||poses!=67)
-                    Toast("Gallery incomplete. Repair with giants-cache.py and your local backup.");
+                    Toast("Gallery incomplete. Choose Repair to restore it from your disc.");
                 v.resetGallery=true;
             }
             ui::EndSettings();

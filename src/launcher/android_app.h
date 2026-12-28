@@ -33,6 +33,9 @@ namespace androidapp
     // The folder the APK's lib*.so files were extracted to, the only place code may run from: ARKEYAN_ANDROID_LIBS, which
     // the launcher's activity sets.
     std::string NativeLibraryFolder();
+    void BuildGallery(const std::string& disc, const std::string& cache, bool repair = false);
+    std::string GalleryProgress();
+    std::string LocalDiscPath(const std::string& document);
     // The key that signs the games' APKs (Arkeyan-Builder's --apk-key; made by it the first time), in the app's private
     // storage: a game APK can be updated only with the same key.
     std::string ApkKeyFile();

@@ -385,6 +385,43 @@ namespace androidapp
         return !cancelled && answer.empty();
     }
 
+    void BuildGallery(const std::string& disc, const std::string& cache, bool repair)
+    {
+        Activity a;
+        if (auto method = a.Method("buildGallery", "(Ljava/lang/String;Ljava/lang/String;Z)V"))
+        {
+            auto source = a.String(disc), output = a.String(cache);
+            a.env->CallVoidMethod(a.object, method, source, output, jboolean(repair));
+            a.env->DeleteLocalRef(source);
+            a.env->DeleteLocalRef(output);
+        }
+    }
+
+    static std::string ActivityText(const char* name, const std::string* argument)
+    {
+        Activity a;
+        auto method = a.Method(name, argument ? "(Ljava/lang/String;)Ljava/lang/String;" : "()Ljava/lang/String;");
+        if (!method)
+            return {};
+        auto input = argument ? a.String(*argument) : nullptr;
+        auto value = static_cast<jstring>(argument ? a.env->CallObjectMethod(a.object, method, input)
+                                                   : a.env->CallObjectMethod(a.object, method));
+        if (input)
+            a.env->DeleteLocalRef(input);
+        if (!value)
+            return {};
+        const char* text = a.env->GetStringUTFChars(value, nullptr);
+        std::string result = text ? text : "";
+        if (text)
+            a.env->ReleaseStringUTFChars(value, text);
+        a.env->DeleteLocalRef(value);
+        return result;
+    }
+
+    std::string GalleryProgress() { return ActivityText("galleryProgress", nullptr); }
+
+    std::string LocalDiscPath(const std::string& document) { return ActivityText("localDiscPath", &document); }
+
     std::string NativeLibraryFolder()
     {
         const char* folder = std::getenv("ARKEYAN_ANDROID_LIBS");

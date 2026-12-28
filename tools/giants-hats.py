@@ -2,16 +2,17 @@
 Run from the repository root in the portal tool's environment. No assets included.
 """
 
-import runpy, subprocess, tempfile, struct
+import os, runpy, subprocess, tempfile, struct
 from pathlib import Path
 from PIL import Image
 import numpy as np
 
-g = runpy.run_path("tools/giants-portal.py")
+g = runpy.run_path(str(Path(__file__).with_name("giants-portal.py")))
+native = os.getenv("GIANTS_GALLERY_BIN")
 data = g["parse"].__globals__
 root = Path("private/hats")
 out = root / "icons"
-out.mkdir(exist_ok=True)
+out.mkdir(parents=True, exist_ok=True)
 
 
 def render(f, index):
@@ -33,7 +34,7 @@ def render(f, index):
     scale = 15000 / np.ptp(points, axis=0).max()
     with tempfile.TemporaryDirectory() as td:
         log = subprocess.check_output(
-            ["private/giants-textures", str(f), td], text=True
+            [Path(native) / "libgallery-textures.so" if native else "private/giants-textures", str(f), td], text=True
         )
         dims = {
             int(id): (int(w), int(h))
@@ -66,15 +67,16 @@ def render(f, index):
                 assert abs(p).max() < 8
                 stream.write(np.rint(p * 4096).astype("<i2").tobytes() * 2)
         im = Image.frombytes(
-            "RGBA", (576, 448), subprocess.check_output(["private/hats/render", path])
+            "RGBA", (576, 448), subprocess.check_output([Path(native) / "libgallery-hat.so" if native else "private/hats/render", path])
         )
         im = im.crop(im.getbbox())
         im.thumbnail((192, 192), Image.Resampling.LANCZOS)
         im.save(out / f"{index}.png")
 
 
-archives = sorted(root.glob("hat_*.bld0"))
-if not archives:
-    raise SystemExit("Run tools/giants-models.py --extras first.")
-for f in archives:
-    render(f, int(f.stem[-3:]) + 1)
+if __name__ == "__main__":
+    archives = sorted(root.glob("hat_*.bld0"))
+    if not archives:
+        raise SystemExit("Run tools/giants-models.py --extras first.")
+    for f in archives:
+        render(f, int(f.stem[-3:]) + 1)
