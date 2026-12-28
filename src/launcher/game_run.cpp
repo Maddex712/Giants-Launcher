@@ -450,6 +450,16 @@ bool GameSession::Spawn(const std::string& game, const GameLaunch& launch, const
     m_start.environment.push_back("ARKEYAN_PRESS_FILE=" + m_pressFile);
     const int64_t installed = androidapp::InstalledVersion(m_start.package);
     m_installing = installed < 0 || androidapp::ApkVersion(m_start.apk) > installed;
+    if (m_installing && m_start.package == "org.arkeyan.game.giants")
+    {
+        if (!androidapp::StageGame(m_start.apk, false))
+        {
+            error = "Could not verify Giants. Check storage or rebuild from your ISO.";
+            m_installing = false;
+            return false;
+        }
+        m_installing = false;
+    }
     if (m_installing)
         m_installSession = androidapp::CreateInstallSession();
     if (m_installing ? m_installSession < 0 || !androidapp::BeginInstall(m_installSession, m_start.apk)
@@ -644,8 +654,14 @@ std::optional<GameSession::Ended> GameSession::Poll(uint64_t nowMs)
                 {
                     const auto log = FoldersOf(m_game).game / "Arkeyan.log";
                     const auto stamp = std::filesystem::last_write_time(log, ignored);
-                    if (ignored || stamp == m_logBeforeStart ||
-                        ReadLogTail(log, 4096).find("[texpack] at exit:") == std::string::npos)
+                    if (ignored || stamp == m_logBeforeStart)
+                        return std::nullopt;
+                    const auto tail = ReadLogTail(log, 4096);
+                    // The drawer can exit the native process without flushing the
+                    // texture summary. A quit request alone is not proof of exit.
+                    if (tail.find("[texpack] at exit:") == std::string::npos &&
+                        (tail.find("[gamemenu] quit to the launcher") == std::string::npos ||
+                         androidapp::Handheld("game-process") != "stopped"))
                         return std::nullopt;
                 }
             }

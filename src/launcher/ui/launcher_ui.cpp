@@ -1598,6 +1598,32 @@ namespace launcher_ui
                 m_s->collection->Reload();
         }
 #endif
+        auto& schedule = m_giants.nextBackupCheck;
+        const int period = SettingInt(m_config, "odin", "backup_period", 1);
+        if (period && m_session.Running().empty() && !m_launchPending && !m_s->installer.Running() &&
+            (now >= schedule || !previous.empty()))
+        {
+            const auto key = "snapshot_" + m_profiles.active;
+            auto clock = int64_t(std::time(nullptr));
+            const auto last = SettingInt(m_config, "odin", key, 0);
+            bool due = period == 1 ? !previous.empty() || !schedule || m_giants.backupPending :
+                last > clock || clock - last >= (period == 2 ? 86400 : 604800);
+            if (due && !m_giants.profile.empty() && !giants_saves::scan(savebackup::Root("giants")).failed)
+            {
+                if (SnapshotGiants())
+                {
+                    m_giants.backupPending = false;
+                    if (period != 1) Set("odin", key.c_str(), std::to_string(clock));
+                    schedule = now + 60000;
+                }
+                else
+                {
+                    m_giants.backupPending = true;
+                    schedule = now + 15000;
+                }
+            }
+            else if (!m_giants.profile.empty()) schedule = now + 60000;
+        }
         WatchPortal(now);
         UpdatePortalToys(now);
         UpdatePresence(now);
@@ -2193,7 +2219,8 @@ namespace launcher_ui
                                               : N_("Installing"));
             SlotLine result =
                 line(state, "", Accent, built ? Tr("UPDATING...") : Tr("INSTALLING..."), false, list.overall);
-            result.text = std::string(verb) + " " + ui::FormatPercent(std::clamp(list.overall, 0.0f, 1.0f));
+            result.text = finishing ? "Preparing to play…" :
+                std::string(verb) + " " + ui::FormatPercent(std::clamp(list.overall, 0.0f, 1.0f));
             return result;
         }
         if (slot->disc == DiscState::Verifying || (!slot->started && slot->discQueued))
@@ -2489,6 +2516,31 @@ namespace launcher_ui
             DrawUninstall(); // the list and the result take the tab
             return;
         }
+#if defined(__ANDROID__)
+        ui::SectionHeader("Giants Launcher");
+        DrawUpdates();
+        if (ui::BeginSettings("##handheld_setup"))
+        {
+            ui::SettingRow("Controller", androidapp::Handheld("pad").c_str());
+            if (ui::Button("Device check")) androidapp::Handheld("check");
+            const auto mode = androidapp::Handheld("migration");
+            if (!mode.empty())
+            {
+                const bool ready = mode == "ready";
+                const char* help = ready ? "Your private copy is ready. Removing the separate app erases its private data. Shared saves and figures stay." :
+                    mode == "legacy" ? "Back up saves and copy the game into Giants Launcher. Keep the original until you test Play." :
+                    mode == "busy" ? "Verifying the game…" : mode.c_str();
+                ui::SettingRow("Older game icon", help);
+                if (ui::Button(ready ? "Review removal" : "Copy game", {.disabled = !m_session.Running().empty() ||
+                        m_s->installer.Running() || mode == "busy", .hold = ready}))
+                {
+                    if (!SnapshotGiants()) Toast("Check your save backups first.");
+                    else androidapp::Handheld(ready ? "remove" : "move");
+                }
+            }
+            ui::EndSettings();
+        }
+#endif
         DrawLauncherLanguage();
         ui::SectionHeader("Handheld display");
         if(ui::BeginSettings("##handheld")){
@@ -2501,6 +2553,12 @@ namespace launcher_ui
             };
             option("large","Larger labels","Enlarge small labels on the handheld pages.");
             option("contrast","High contrast","Darker cards and stronger outlines on the handheld pages.");
+            bool album = SettingInt(m_config,"odin","album",1);
+            ui::SettingRow("Collection book","Show missing Skylanders as silhouettes on facing pages.");
+            if (ui::Toggle("##album",&album)) Set("odin","album",album?"1":"0");
+            bool chapter = SettingInt(m_config,"odin","chapter_art",1);
+            ui::SettingRow("Chapter backgrounds","Use your last chapter on Home. Turn off for elemental backgrounds.");
+            if (ui::Toggle("##chapterart",&chapter)) Set("odin","chapter_art",chapter?"1":"0");
             option("quiet","Quiet previews","Only play voice lines on request.");
             option("battery","Save battery in menus","Slow passive models to 10 frames per second and skip preloading.");
             ui::EndSettings();
@@ -2607,6 +2665,13 @@ namespace launcher_ui
         ui::SectionHeader("Before playing");
         if (ui::BeginSettings("##prelaunch"))
         {
+            static constexpr const char* times[] = {"Off", "After play", "Daily", "Weekly"};
+            int period = std::clamp(SettingInt(m_config,"odin","backup_period",1),0,3);
+            ui::SettingRow("Save snapshots", "Copy changed saves while the launcher is open and Giants is closed.");
+            if (ui::Button(times[period])) {
+                Set("odin","backup_period",std::to_string((period+1)%4));
+                m_giants.nextBackupCheck = 0;
+            }
             bool backup = SettingInt(m_config,"odin","prelaunch",1);
             ui::SettingRow("Back up saves", "Keep changed saves before launch. Open More > Saves & backups to restore.");
             if (ui::Toggle("##snapshot", &backup)) Set("odin","prelaunch",backup?"1":"0");
@@ -2616,6 +2681,7 @@ namespace launcher_ui
             if (ui::Toggle("##skip", &skip)) Set(section.c_str(),"skip_intro_movies",skip?"1":"0");
             ui::EndSettings();
         }
+#if !defined(__ANDROID__)
         ui::SectionHeader(Tr("Updates"));
         DrawUpdates();
         if (ui::BeginSettings("##buildsatonce"))
@@ -2627,6 +2693,7 @@ namespace launcher_ui
                 Set("update", "all_at_once", all ? "1" : "0");
             ui::EndSettings();
         }
+#endif
         ui::SectionHeader(Tr("Game music"));
         if (ui::BeginSettings("##gamemusicsettings"))
         {

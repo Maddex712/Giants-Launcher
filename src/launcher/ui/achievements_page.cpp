@@ -59,7 +59,6 @@ namespace launcher_ui
         m_giants.ambiguous=false;
         m_giants.lastRead=now;
         auto storyTime=fs::file_time_type::min();
-        auto latest=fs::file_time_type::min();
         auto dir=savebackup::Root("giants")/"00000001";
         for(int i=1;i<=4;i++){
             const auto slot="Save_Slot_"+std::to_string(i);
@@ -69,10 +68,11 @@ namespace launcher_ui
                 storyTime=stamp;
                 m_giants.latestStory=i-1;
             }
-            if(ec||stamp<latest)continue;
-            m_giants.recentSlot=stamp==latest?"":"Last saved in slot "+std::to_string(i);
-            latest=stamp;
         }
+        // Restoring a snapshot writes empty slots too. Match Home and never
+        // present the last copied empty file as the last played story.
+        if (!m_giants.ambiguous && storyTime != fs::file_time_type::min())
+            m_giants.recentSlot = "Last saved in slot " + std::to_string(m_giants.latestStory + 1);
         m_progress = ReadGameProgress(m_s->game.id, i18n::Current());
         m_progressSlot = m_s;
         m_progressLanguage = i18n::Current();

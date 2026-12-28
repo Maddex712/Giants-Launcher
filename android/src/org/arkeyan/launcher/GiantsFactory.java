@@ -30,15 +30,21 @@ public final class GiantsFactory extends AppComponentFactory {
             throws InstantiationException, IllegalAccessException, ClassNotFoundException {
         if (!GiantsActivity.class.getName().equals(name)) return super.instantiateActivity(cl, name, intent);
         try {
-            PackageInfo game = app.getPackageManager().getPackageInfo(GiantsActivity.GAME,
-                    PackageManager.GET_SIGNING_CERTIFICATES);
-            String apk = game.applicationInfo.sourceDir;
-            Signature[] signers = game.signingInfo == null ? null : game.signingInfo.getApkContentsSigners();
-            boolean local = signers != null && signers.length == 1 && GameRuntime.localBuild(
-                    new File(app.getFilesDir(), "keys/apk.key"), game.versionName, signers[0].toCharsString());
-            if (game.splitNames != null && game.splitNames.length != 0) return new Incompatible();
-            if (!apk.equals(verified) && GameRuntime.matches(apk, RuntimeBuild.SIZE, RuntimeBuild.SHA256, local)) {
-                Log.i("GiantsUI", local ? "Verified local Giants build" : "Verified reference Giants library");
+            File runtime = PrivateGame.file(app, PrivateGame.movies(intent.getStringArrayExtra("environment")));
+            String apk;
+            if (runtime.isFile()) {
+                apk = runtime.getPath(); // only PrivateGame.stage can publish here
+                if (runtime.canWrite() || PrivateGame.inspect(app, runtime) == null) return new Incompatible();
+            } else {
+                PackageInfo game = app.getPackageManager().getPackageInfo(GiantsActivity.GAME,
+                        PackageManager.GET_SIGNING_CERTIFICATES);
+                apk = game.applicationInfo.sourceDir;
+                Signature[] signers = game.signingInfo == null ? null : game.signingInfo.getApkContentsSigners();
+                if ((game.splitNames != null && game.splitNames.length != 0) ||
+                    (!apk.equals(verified) && !PrivateGame.supported(app, apk, game.versionName, signers)))
+                    return new Incompatible();
+            }
+            if (!apk.equals(verified)) {
                 String libs = app.getApplicationInfo().nativeLibraryDir + File.pathSeparator
                         + apk + "!/" + GameRuntime.DIR;
                 loader = new PathClassLoader(app.getPackageCodePath(), libs, cl.getParent());

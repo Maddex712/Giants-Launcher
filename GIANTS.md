@@ -1,6 +1,6 @@
 # Giants Launcher for Android handhelds
 
-Start with the [APK and first-run instructions](README.md#play-on-your-handheld). The build instructions below are for developers and players who want to compile the drawer against a different compatible runtime. You can skip them if you just want to play.
+Start with the [illustrated setup, migration and compatibility guide](docs/setup.md). The build instructions below are for developers and players who want to compile the drawer against a different compatible runtime. You can skip them if you just want to play.
 
 ## Automatic gallery
 
@@ -27,26 +27,24 @@ The gallery worker reads the disc without changing it. It stages one batch at a 
 
 ## Compatibility
 
-| Component | Build 51 |
+| Component | Build 52 |
 | --- | --- |
-| Device | Android 9+ with an ARM64 user space and graphics drivers compatible with Arkeyan Giants |
+| Device | Android 9+ with an ARM64 user space and Vulkan 1.1+ graphics drivers compatible with Arkeyan Giants |
 | Base launcher | [Arkeyan Launcher 0.10.1](https://github.com/mflr0/Arkeyan-Launcher/tree/997ebf32ac23c205324bde395bfc5a18f02fab3b) |
-| Installed game | Giants 0.9.7, package `org.arkeyan.game.giants` |
+| Runtime | Private Giants 0.9.7 or compatible legacy package `org.arkeyan.game.giants` |
 | Menu source | [Forge 945b5dc](https://github.com/arkeyan-forge/forge/tree/945b5dc2818ab34ddb0d12c46eb8ab22169db89f) |
 | Launcher package | `dev.maddex.giants` |
 
-The launcher asks Android for the installed Giants APK. An ISO build can have a different native file hash on each handheld. For Giants 0.9.7, the launcher checks Android’s current signing certificate against the certificate created by its own private builder. Keep the launcher installed when updating. Clearing its private data removes the signing key.
+For a fresh build the launcher stages the movie runtime, then the completed Giants game, in its private storage. It verifies the APK signature and checks the Giants 0.9.7 signer against the certificate created by its own builder. Android only installs the launcher. The game file is replaced atomically after verification. Keep the launcher installed when updating. Clearing app data removes the builder key and private game.
 
-For an existing game signed elsewhere, the public APK accepts the exact reference library with SHA-256 `9472bf28fbc7d6f90ac722bdf210cba4ce884a38fca69b1012f13575d75967f0`. Both paths require a single installed package with one uncompressed ARM64 game library. The launcher runs its own Java code and loads the custom drawer first. An unsupported game or a missing menu stops launch. Back up the shared Arkeyan folder before changing an existing installation.
-
-Newly built Giants APKs route their Android shortcut to Giants Launcher. Launching an older game's separate icon still uses that app's original code. Use **Giants Launcher → Play** after updating, or rebuild the game from the ISO to replace the shortcut.
+For an existing game signed elsewhere, the public APK accepts the exact reference library with SHA-256 `9472bf28fbc7d6f90ac722bdf210cba4ce884a38fca69b1012f13575d75967f0`. The game needs one uncompressed ARM64 game library. The launcher loads its own custom drawer before the game. An unsupported game or missing menu stops launch. [Copy a compatible older game](docs/setup.md#updating) or build a new copy from the ISO.
 
 ## Build the launcher
 
 The scripts use macOS, Python 3, Bash, Git, CMake, Ninja, Make, curl, zip, unzip, JDK 17, Android SDK platform 34, build tools 36.0.0, NDK 29.0.14206865 and ADB. Connect one device with USB debugging authorized. Make sure Giants already runs through Arkeyan with your own disc.
 
 ```sh
-git clone --branch v0.10.1-giants.51 https://github.com/Maddex712/Giants-Launcher.git
+git clone --branch v0.10.1-giants.52 https://github.com/Maddex712/Giants-Launcher.git
 cd Giants-Launcher
 git submodule update --init --depth 1
 git -C lib/XenonRecomp submodule update --init --depth 1
@@ -93,7 +91,7 @@ The public APK does this automatically. See [Automatic gallery](#automatic-galle
 
 ## Verify the installation
 
-For a release check, start on an empty Android device or emulator. Select the ISO from the Android picker and complete both installation prompts. Open the generated Giants icon from Android Home. It should bring up Giants Launcher. Test the launcher icon separately.
+For a release check, start on an empty Android device or emulator. Use the device check, select the ISO from the Android picker and wait for Play. Verify a single launcher icon, no Android game installation prompt and no separate game package. Restart from the launcher icon and check both Play and the gallery.
 
 1. Start a disposable profile and create two Skylanders. Play with just the second one so the first has no game history. Confirm the wheel still offers the first figure.
 2. In Lineup, clear the Skylander, then add a different one. The accessory should remain in place.

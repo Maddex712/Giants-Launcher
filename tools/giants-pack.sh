@@ -32,17 +32,26 @@ runtime="$b/odin/libgame.so"
 sha=$(shasum -a 256 "$runtime" | cut -d' ' -f1)
 [[ "$sha" =~ ^[0-9a-f]{64}$ ]]
 printf 'package org.arkeyan.launcher; final class RuntimeBuild { static final long SIZE = %sL; static final String SHA256 = "%s"; }\n' "$(wc -c < "$runtime" | tr -d ' ')" "$sha" > "$w/RuntimeBuild.java"
-javac -nowarn --release 11 -encoding utf-8 -classpath "$jar" -d "$classes/launcher" lib/SDL/android-project/app/src/main/java/org/libsdl/app/*.java android/src/org/arkeyan/launcher/*.java "$w/RuntimeBuild.java"
-find "$classes/launcher" -name '*.class' -print0 | xargs -0 "$bt/d8" --release --min-api 28 --lib "$jar" --output "$w/pack"
+sig="${GALLERY_DEPS:-$b}/apksig-8.5.2.jar"
+if [[ ! -f "$sig" ]]; then
+  curl -fLsS --retry 3 https://dl.google.com/dl/android/maven2/com/android/tools/build/apksig/8.5.2/apksig-8.5.2.jar -o "$sig"
+fi
+echo "c4f6fdf2148490296f422a7eb37647ea11d1c3b02f1f2349c33ce257f3c29b1f  $sig" | shasum -a 256 -c -
+unzip -p "$sig" LICENSE > "$w/pack/assets/apksig-LICENSE.txt"
+mkdir "$classes/sdl"
+cp lib/SDL/android-project/app/src/main/java/org/libsdl/app/*.java "$classes/sdl/"
+patch -s -d "$classes/sdl" -p1 < android/giants-controller.patch
+javac -nowarn --release 11 -encoding utf-8 -classpath "$jar:$sig" -d "$classes/launcher" "$classes/sdl/"*.java android/src/org/arkeyan/launcher/*.java "$w/RuntimeBuild.java"
+find "$classes/launcher" -name '*.class' -print0 | xargs -0 "$bt/d8" --release --min-api 28 --lib "$jar" --output "$w/pack" "$sig"
 mkdir -p "$w/res"
 cp -R android/res/. "$w/res/"
 if [[ -f private/giants-icon.png ]]; then
   cp private/giants-icon.png "$w/res/mipmap-xxxhdpi/ic_launcher.png"
 fi
 "$bt/aapt2" compile --dir "$w/res" -o "$w/res.zip"
-"$bt/aapt2" link -o "$w/base.apk" -I "$jar" --manifest android/AndroidManifest.xml -R "$w/res.zip" --version-code "$(( $(date +%s) - 1735689600 ))" --version-name "0.10.1-giants.51"
+"$bt/aapt2" link -o "$w/base.apk" -I "$jar" --manifest android/AndroidManifest.xml -R "$w/res.zip" --version-code "$(( $(date +%s) - 1735689600 ))" --version-name "0.10.1-giants.52"
 "$ndk/toolchains/llvm/prebuilt/darwin-x86_64/bin/llvm-strip" -o "$w/pack/lib/arm64-v8a/libmain.so" "$b/libmain.so"
-(cd "$w/pack" && zip -q -1 "$w/base.apk" classes.dex lib/arm64-v8a/lib{gallery,gallery-audio,gallery-hat,gallery-poses,gallery-textures,arkeyan-builder,clang,dxcompiler,giantsback,giantsui,lld-gnu-ld,main,xenonrecomp,xenosrecomp}.so && zip -q -0 "$w/base.apk" assets/kit.zip assets/gallery.zip)
+(cd "$w/pack" && zip -q -1 "$w/base.apk" classes.dex assets/apksig-LICENSE.txt lib/arm64-v8a/lib{gallery,gallery-audio,gallery-hat,gallery-poses,gallery-textures,arkeyan-builder,clang,dxcompiler,giantsback,giantsui,lld-gnu-ld,main,xenonrecomp,xenosrecomp}.so && zip -q -0 "$w/base.apk" assets/kit.zip assets/gallery.zip)
 "$bt/zipalign" -f -P 16 4 "$w/base.apk" "$w/aligned.apk"
 if [[ ! -e private/giants.jks ]]; then
   umask 077

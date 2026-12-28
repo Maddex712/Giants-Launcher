@@ -1,0 +1,13 @@
+--- a/SDLControllerManager.java
++++ b/SDLControllerManager.java
+@@ -133,2 +133,3 @@
+         }
++        if (!org.arkeyan.launcher.Handheld.isPad(device)) return false;
+         int sources = device.getSources();
+@@ -230,5 +231,5 @@
+      */
+     synchronized void pollInputDevices() {
+-        int[] deviceIds = InputDevice.getDeviceIds();
++        int[] deviceIds = org.arkeyan.launcher.Handheld.devices();
+
+         for (int device_id : deviceIds) {

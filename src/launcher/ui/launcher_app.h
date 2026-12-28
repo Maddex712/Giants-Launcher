@@ -639,6 +639,11 @@ namespace launcher_ui
             std::string galleryStatus, galleryWork;
             uint64_t galleryPoll = 0;
             bool galleryPending = false;
+            uint64_t nextBackupCheck = 0;
+            bool backupPending = false;
+            int questCursor = 0;
+            uint64_t sceneChanged = 0;
+            int homeScene = -1, oldScene = -1;
             bool fromMuseum=false, requestHats=false, museumHats=false;
             int compareId=-1,compareHat=-1;
             GiantsPortal::View comparisonView{};

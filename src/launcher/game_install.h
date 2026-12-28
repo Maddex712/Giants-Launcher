@@ -14,6 +14,7 @@
 #include <string>
 #include <string_view>
 #include <thread>
+#include <future>
 #include <vector>
 
 struct SDL_Process;
@@ -232,6 +233,9 @@ private:
     std::mutex m_mutex;
     InstallProgress m_progress;
     std::thread m_thread;
+#if defined(__ANDROID__)
+    std::future<void> m_cleanup;
+#endif
     std::atomic<bool> m_running{ false }, m_cancelled{ false };
     bool m_hdOnly = false; // the HD texture step alone: none of an install's housekeeping applies
     std::atomic<uint64_t> m_cancelledAt{ 0 };

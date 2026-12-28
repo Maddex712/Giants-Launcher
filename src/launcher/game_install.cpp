@@ -593,7 +593,7 @@ void InstallProgress::Apply(std::string_view line, uint64_t now)
         }
         log.emplace_back(line);
     }
-    else if ((event("@apk-installed", rest) && apkSession >= 0 && rest == pendingApk) ||
+    else if (event("@private-game", rest) || (event("@apk-installed", rest) && apkSession >= 0 && rest == pendingApk) ||
              (event("@done", rest) && !rest.ends_with(".apk")))
     {
         runtime = rest;
@@ -862,8 +862,7 @@ void GameInstaller::Read()
     // What a build costs on a handheld (the time, the biggest compiler, the memory left), for the log.
     const uint64_t startedAt = SDL_GetTicks();
     uint64_t lowestAvailableKb = androidapp::AvailableMemoryKb(), sampledAt = startedAt;
-    // @run-game <run.txt>: the game's APK is made; the launcher installs it and starts it once (the movie pass), then
-    // Arkeyan-Builder links again and emits @done <apk>, which the launcher installs too (docs/android.md, "The game").
+    // Run the temporary movie pass separately from the final verified private game.
     uint64_t builtAt = 0;
     std::string androidError;
     auto note = [&](const std::string& text) { // a line of the install card
@@ -880,48 +879,17 @@ void GameInstaller::Read()
         }
         KillBuilder(false);
     };
-    // Waits for the player's answer to Android's prompt; the error to show, empty when installed or cancelled.
     auto install = [&](const std::string& apk, bool finished) {
-        const int session = androidapp::CreateInstallSession();
-        std::string message;
-        if (finished && session >= 0)
+        if (!androidapp::StageGame(apk, !finished))
+            return std::string("Could not verify the game. Check free space and rebuild from your Giants ISO.");
+        if (finished)
         {
-            const std::string requested = fmt::format("@apk-install {} {}", session, apk);
-            logFile << requested << std::endl;
-            if (!logFile)
-            {
-                androidapp::AbandonInstall(session);
-                return Tf("Android couldn't install the game: {}", Utf8(m_logFile));
-            }
-            std::lock_guard lock(m_mutex);
-            m_progress.Apply(requested, SDL_GetTicks());
-        }
-        const bool started = session >= 0 && androidapp::BeginInstall(session, apk);
-        auto state = started ? androidapp::Install::Waiting : androidapp::InstallStatus(session, message);
-        if (!started)
-            state = androidapp::Install::Failed;
-        while (state == androidapp::Install::Waiting && !m_cancelled)
-        {
-            SDL_Delay(200);
-            state = androidapp::InstallStatus(session, message);
-        }
-        if (!m_cancelled && finished && state == androidapp::Install::Installed)
-        {
-            const std::string confirmed = "@apk-installed " + apk;
+            const std::string confirmed = "@private-game " + apk;
             logFile << confirmed << std::endl;
             std::lock_guard lock(m_mutex);
             m_progress.Apply(confirmed, SDL_GetTicks());
         }
-        if (session >= 0 && !m_cancelled && state != androidapp::Install::Waiting && logFile)
-        {
-            if (state == androidapp::Install::Interrupted)
-                androidapp::AbandonInstall(session);
-            androidapp::ForgetInstall(session);
-        }
-        return state == androidapp::Install::Refused || state == androidapp::Install::Interrupted
-                   ? std::string(Tr("Android didn't install the game. Install it again and allow the install to play."))
-               : state == androidapp::Install::Failed ? Tf("Android couldn't install the game: {}", message)
-                                                      : std::string();
+        return std::string();
     };
 #endif
     auto apply = [&](std::string_view line) {
@@ -934,7 +902,7 @@ void GameInstaller::Read()
             std::ifstream file(Path(std::string(Trim(line.substr(10)))), std::ios::binary);
             const androidapp::GameStart start = androidapp::ParseGameStart(
                 std::string((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>()));
-            note(Tr("Android asks you to install the game: tap Install. Then leave it open: it prepares its movies for "
+            note(Tr("Preparing movie playback. Giants will open briefly for "
                     "up to 2 minutes and closes by itself."));
             std::string error =
                 start.package.empty() ? Tf("Couldn't start the game: {}", "run.txt") : install(start.apk, false);
@@ -953,7 +921,7 @@ void GameInstaller::Read()
         {
             if (!m_cancelled)
             {
-                note(Tr("Android asks you to install the finished game: tap Install."));
+                note(Tr("Verifying your game and preparing the portal…"));
                 if (std::string error = install(std::string(Trim(line.substr(6))), true); !error.empty())
                     fail(error);
             }
@@ -1027,6 +995,32 @@ void GameInstaller::Read()
     }
     if (succeeded && !m_hdOnly)
     {
+#if defined(__ANDROID__)
+        note("Saving the game layout…");
+        // Removing thousands of compiler files through Android shared storage
+        // used to hold Play at 99%. Detach only this builder's completed work.
+        namespace fs = std::filesystem;
+        std::error_code ec;
+        const auto work = m_out / "arkeyan-work";
+        const auto retired = m_out / (".giants-finished-" + std::to_string(SDL_GetTicksNS()));
+        if (fs::is_directory(work, ec) && !fs::exists(retired, ec) && !ec)
+        {
+            fs::rename(work, retired, ec);
+            if (!ec)
+            {
+                const auto logs = (m_logFolder.empty() ? m_out : m_logFolder) / "install-logs";
+                if (fs::is_directory(retired / "logs", ec))
+                {
+                    fs::remove_all(logs, ec);
+                    if (!ec) fs::rename(retired / "logs", logs, ec);
+                }
+                m_cleanup = std::async(std::launch::async, [retired] {
+                    std::error_code ignored;
+                    std::filesystem::remove_all(retired, ignored);
+                });
+            }
+        }
+#endif
         CleanAfterInstall(m_out, m_logFolder);
         MarkGameLayout(m_logFolder);
     }

@@ -444,3 +444,7 @@ this project is not affiliated with Activision.
   as trademarks). Each file's page on commons.wikimedia.org or fr.wikipedia.org gives its author and terms.
 - Character pictures: the main picture of each character's page on the Skylanders Wiki (skylanders.fandom.com), whose
   text is available under CC BY-SA.
+
+## Android apksig 8.5.2
+
+The Android launcher uses Google's [apksig](https://android.googlesource.com/platform/tools/apksig/) to verify locally built games and launcher updates. See the [Apache License 2.0](docs/APKSIG-LICENSE.txt), also bundled as `assets/apksig-LICENSE.txt` in the APK.

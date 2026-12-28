@@ -100,14 +100,14 @@ namespace launcher_ui
                 txt(x + w * .5f + (wide ? 24 : 12), y + 21, 18, label, fg, .5f, w - (wide ? 65 : 47));
                 return hit(x, y, w, 42);
             }
-            void art(const ArtTexture* a, float x, float y, float w, float h)
+            void art(const ArtTexture* a, float x, float y, float w, float h, Color tint = IM_COL32_WHITE)
             {
                 if (!a || !a->texture || a->aspect <= 0)
                     return;
                 float width = std::min(w, h * a->aspect), height = width / a->aspect;
                 x += (w - width) / 2;
                 y += (h - height) / 2;
-                d->AddImage(Ref(a->texture), pt(x, y), pt(x + width, y + height), a->uv0, a->uv1);
+                d->AddImage(Ref(a->texture), pt(x, y), pt(x + width, y + height), a->uv0, a->uv1, tint);
             }
             void portal(float x, float y, float w, Color tint)
             {
@@ -307,6 +307,16 @@ namespace launcher_ui
 
     void App::DrawGiantsHub()
     {
+        if (m_s->disc == DiscState::Verifying && m_autoInstall.contains(m_s->discPath) && !m_s->installView)
+        {
+            Canvas intro(m_boldFont);
+            intro.box(90, 143, 780, 254, navy, 18, edge);
+            intro.txt(480, 186, 26, "Preparing Skylanders Giants", gold, .5f);
+            intro.txt(480, 238, 21, m_s->verify.Stage() + "…", ink, .5f, 684);
+            intro.txt(480, 300, 18, "Keep the launcher open. Your ISO stays on this device.", ice, .5f);
+            intro.txt(480, 342, 17, "Disc check     /     Gallery & game     /     Ready to play", soft, .5f);
+            return;
+        }
         if (m_s->installer.Running() || m_s->installView)
         {
             DrawInstall(ImGui::GetCursorScreenPos(), ImGui::GetContentRegionAvail());
@@ -371,7 +381,7 @@ namespace launcher_ui
                     else if (slot.state == SlotState::ReadyToInstall)
                         StartInstall();
                     else if (slot.state == SlotState::UpdateAvailable)
-                        Toast("Use the original Arkeyan launcher to update an existing signed game.");
+                        StartInstall();
                     else if (slot.state == SlotState::NoDisc || slot.state == SlotState::DiscGone)
                         Browse();
                     else
@@ -2199,18 +2209,41 @@ namespace launcher_ui
         if (!tab)
         {
             RefreshProgress();
-            if (v.scene &&
-                std::filesystem::is_regular_file(cache / "scenes" / fmt::format("fullscreen_{:03}.png", v.scene)))
-                scene = v.scene;
+            // Prefer the last level over the menu. Imported saves can lack a
+            // recorded visit, so use the next unfinished chapter in that case.
+            int chapter = v.scene;
+            if (!chapter && !v.ambiguous && !v.saveError && !v.noSaveFiles)
+            {
+                constexpr int order[] = {213,214,201,205,208,209,210,206,215,212,203,200,204,202,207,211};
+                const auto& story = v.story[v.latestStory];
+                if (story.readable && !story.empty) {
+                    int index = 0;
+                    while (index < 15 && (story.flags[index] & 1)) ++index;
+                    chapter = order[index];
+                }
+            }
+            if (SettingInt(m_config,"odin","chapter_art",1) && chapter >= 200 && chapter <= 215)
+                scene = chapter;
         }
-        const auto path = cache / "scenes" / fmt::format("fullscreen_{:03}.png", scene);
         auto* d = c.d;
         d->AddRectFilled({ 0, 0 }, c.screen, navy);
-        if (auto* wall = picture(datadir::Text(path)))
-        {
+        auto background = [&](int id, int alpha) {
+            auto* wall = picture(datadir::Text(cache / "scenes" / fmt::format("fullscreen_{:03}.png", id)));
+            if (!wall) return false;
             const float shift = ui::Ctx().reduceMotion || v.safeMode ? 0.f : 10.f * std::sin(now * .00024f);
-            d->AddImage(Ref(wall->texture), c.pt(-11 + shift, -6), c.pt(971 + shift, 546));
+            d->AddImage(Ref(wall->texture), c.pt(-11 + shift, -6), c.pt(971 + shift, 546),
+                wall->uv0,wall->uv1,IM_COL32(255,255,255,alpha));
+            return true;
+        };
+        if (v.homeScene != scene) {
+            v.oldScene = v.homeScene;
+            v.homeScene = scene;
+            v.sceneChanged = now;
         }
+        bool fade = !v.safeMode && !ui::Ctx().reduceMotion && v.oldScene >= 0 && now - v.sceneChanged < 380;
+        if (fade) background(v.oldScene, 255);
+        if (!background(scene, fade ? int(255 * (now - v.sceneChanged) / 380) : 255) && !fade && scene != 205)
+            background(205, 255);
         const auto dim = IM_COL32(5, 18, 43, 235);
         d->AddRectFilledMultiColor(c.pt(0, 0), c.pt(960, 540), dim, 0, 0, dim);
         d->AddRectFilledMultiColor(c.pt(0, 0), c.pt(960, 190), dim, dim, 0, 0);
@@ -2515,6 +2548,54 @@ namespace launcher_ui
                 v.previewType = -1;
                 v.three = !v.safeMode;
             };
+            if (v.room == 4 && chosen)
+            {
+                if (c.action(32, 17, 142, "B", "Back")) { closeRoom(); return; }
+                c.txt(480, 38, 23, "Skylander mastery", gold, .5f);
+                if (c.action(751, 17, 175, "Start", "History") || key(ImGuiKey_GamepadStart)) {
+                    v.room = 3;
+                    return;
+                }
+                if (animated) preview(219, 81, 409, false);
+                else c.art(picture(BestPicturePath("giants", *toy, chosen->variant),900),24,84,386,280);
+                c.txt(222, 438, 24, figureName(chosen), gold, .5f, 390);
+                c.txt(222, 471, 17, fmt::format("Level {}   ·   {} hero points", std::min(15,chosen->level),
+                    chosen->stats.heroPoints), ink, .5f, 390);
+                const auto section = v.profile + ".history." + journalKey(*chosen);
+                unsigned marks = SettingInt(v.prefs, section, "quests", 0) & 511;
+                auto& cursor = v.questCursor;
+                if (dx || dy) cursor = (cursor + dx + 3 * dy + 9) % 9;
+                c.box(431, 79, 499, 405, navy, 16, edge);
+                c.txt(454,109,20,"Upgrades",ink);
+                const int total = MostUpgrades(table);
+                const int bought = BoughtCount(table,bits);
+                c.txt(901,109,20,total ? fmt::format("{} / {}",bought,total) : "Unavailable",gold,1);
+                c.box(454,132,448,7,edge,3);
+                if (total > 0 && bought > 0) c.box(454,132,448.f*std::min(total,bought)/total,7,gold,3);
+                c.txt(454,164,18,"Heroic challenges",soft);
+                c.txt(901,164,18,fmt::format("{} complete",std::popcount(chosen->stats.heroicChallenges)),ice,1);
+                c.txt(454,201,18,"Equipped hat",soft);
+                if (hat) c.art(picture(datadir::Text(cache/"hat-models"/(std::to_string(hat)+".png")),112),574,178,50,45);
+                c.txt(901,201,18,hat ? cat.HatName(hat) : "None",ink,1,268);
+                c.box(454,228,448,1,edge);
+                c.txt(454,252,19,"Quest checklist",gold);
+                c.txt(901,252,18,fmt::format("{} / 9   ·   Manual",std::popcount(marks)),soft,1);
+                for (int n=0;n<9;++n) {
+                    float x=454+(n%3)*152,y=276+(n/3)*50;
+                    bool marked=(marks & (1u<<n))!=0;
+                    c.box(x,y,143,41,marked ? IM_COL32(11,84,90,255) : IM_COL32(22,48,77,255),9,
+                          cursor==n ? gold : edge,cursor==n ? 2.5f : 1.f);
+                    c.txt(x+71,y+21,17,fmt::format("{} {}",marked ? "Done" : "Quest",n+1),marked?ice:ink,.5f,132);
+                    if (c.hit(x,y,143,41) || (accept && cursor==n)) {
+                        cursor=n;
+                        v.prefs[section]["quests"]=std::to_string(marks^(1u<<n));
+                        if (!SaveHandheld()) Toast("Quest mark could not be saved.");
+                        return;
+                    }
+                }
+                c.txt(678,452,16,"A   Mark quest     ·     Stored with this profile",soft,.5f,450);
+                return;
+            }
             if (v.room == 3 && chosen)
             {
                 if (c.action(188, 16, 150, "B", "Back"))
@@ -2523,6 +2604,10 @@ namespace launcher_ui
                     return;
                 }
                 c.txt(365, 38, 24, "Figure history", gold);
+                if (c.action(733,16,187,"Start","Mastery") || key(ImGuiKey_GamepadStart)) {
+                    v.room=4;
+                    return;
+                }
                 if (animated)
                     preview(222, 80, 417, false);
                 else
@@ -2855,9 +2940,9 @@ namespace launcher_ui
             else
             {
                 c.txt(482, 123, 22, "Figure progress", gold);
-                if (chosen && (c.action(673, 96, 141, "Start", "History") || key(ImGuiKey_GamepadStart)))
+                if (chosen && (c.action(648, 96, 165, "Start", "Mastery") || key(ImGuiKey_GamepadStart)))
                 {
-                    v.room = 3;
+                    v.room = 4;
                     return;
                 }
                 c.txt(905, 123, 17, chosen ? chosen == active ? "Equipped" : "Owned" : "Unowned", ice, 1);
@@ -3016,6 +3101,21 @@ namespace launcher_ui
                     glow->uv1, tint);
             }
             c.portal(x, y + h - 18, w * .44f, ui::Col(ElementRgb(toy->element)));
+            if (!tab && v.placedAt && now - v.placedAt < 1100 && !ui::Ctx().reduceMotion && !v.safeMode)
+            {
+                // Use the element emblem and glow extracted from this disc.
+                float t = float(now-v.placedAt)/1100.f;
+                int alpha = int(235 * std::sin(3.141593f*t));
+                auto* seal = picture(ElementIconPath("giants",toy->element));
+                for (int i=0;i<6;++i) {
+                    float a = i*1.047198f + t*2.2f;
+                    float radius = 94+74*t;
+                    float u = x + radius*std::cos(a), z = y+h-38-186*t+42*std::sin(a);
+                    float side = 25.f + 12.f*std::sin(a+t);
+                    c.art(seal,u-side/2,z-side/2,side,side,IM_COL32(255,255,255,alpha));
+                }
+                m_busyFrames=3;
+            }
             bool rendered = tab != 2 && !accessory && !v.staticArt &&
                             preview(x, tab == 0 ? 64.f : 70.f, tab == 0 ? 448.f : 345.f, false);
             if (tab == 2 && !accessory)
@@ -3642,11 +3742,28 @@ namespace launcher_ui
                         v.filters = false;
                     }
                 }
+            const bool book = !accessory && count && SettingInt(m_config,"odin","album",1);
+            if (book) {
+                // Two facing leaves, stitched spine, individual portrait mounts.
+                c.box(19,164,579,282,IM_COL32(54,31,24,255),13,IM_COL32(159,108,53,255),2);
+                for(int side=0;side<2;side++) {
+                    float x=25+286*side;
+                    c.box(x,173,281,270,IM_COL32(153,110,62,255),7);
+                    c.box(x,170,281,270,IM_COL32(212,174,104,255),7);
+                    c.box(x,167,281,270,IM_COL32(246,222,166,255),7);
+                    for(int k=0;k<4;k++) {
+                        float u=side ? x+k*3 : x+278-k*3;
+                        c.box(u,171,3,262,IM_COL32(89,43,16,92-21*k));
+                    }
+                }
+                for(int n=0;n<10;n++) c.box(303,181+27*n,11,4,gold,2);
+            }
             for (int k = 0; k < 8 && page * 8 + k < count; ++k)
             {
                 int i = page * 8 + k;
                 const Toy* t = list[i];
-                float x = 35 + 137 * (k % 4), y = 172 + 133 * (k / 4);
+                float x = book ? 32 + (k%4)/2*286 + 132*(k%2) : 35 + 137 * (k % 4);
+                float y = book ? 176 + 129 * (k/4) : 172 + 133 * (k/4);
                 bool focus = i == v.card && !v.filters, on = active && active->toy == t;
                 Color color = ui::Col(ElementRgb(t->element));
                 c.box(x, y, 126, 122, navy, 10);
@@ -3664,7 +3781,11 @@ namespace launcher_ui
                     }
                 d->AddRectFilledMultiColor(c.pt(x + 5, y + 5), c.pt(x + 121, y + 95), 0, 0,
                     (color & 0xffffff) | 0x99000000, (color & 0xffffff) | 0x99000000);
-                c.art(face(t, owned ? owned->variant : 0), 17 + x, y + 3, 92, 92);
+                if (book && !owned) {
+                    c.box(x+4,y+4,118,88,IM_COL32(167,183,184,240),6);
+                    c.art(face(t),17+x,y+3,92,88,IM_COL32(17,32,49,246));
+                    c.txt(x+109,y+18,20,"?",navy,.5f);
+                } else c.art(face(t, owned ? owned->variant : 0), 17 + x, y + 3, 92, 92);
                 if (t->element != Element::None)
                     c.art(picture(ElementIconPath("giants", t->element)), x + 6, y + 6, 23, 23);
                 if (owned && HasProgress(*owned))

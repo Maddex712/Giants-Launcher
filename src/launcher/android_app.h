@@ -35,6 +35,7 @@ namespace androidapp
     std::string NativeLibraryFolder();
     void BuildGallery(const std::string& disc, const std::string& cache, bool repair = false);
     std::string GalleryProgress();
+    std::string Handheld(const std::string& action);
     std::string LocalDiscPath(const std::string& document);
     // The key that signs the games' APKs (Arkeyan-Builder's --apk-key; made by it the first time), in the app's private
     // storage: a game APK can be updated only with the same key.
@@ -49,6 +50,7 @@ namespace androidapp
     uint32_t Spawn(const char* const* arguments, char* const* environment, int* output);
 
     // The versionCode of the installed package, or of an APK file; -1 when not installed or unreadable.
+    bool StageGame(const std::string& path, bool movies);
     int64_t InstalledVersion(const std::string& package);
     int64_t ApkVersion(const std::string& apk);
     bool PickTransfer(bool folder, bool many, const std::string& saveName, const std::string& mime,

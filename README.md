@@ -4,37 +4,41 @@
 
 **Skylanders Giants for Android handhelds**
 
-[![Build 51](https://img.shields.io/badge/release-build_51-ffcb54?style=flat-square)](https://github.com/Maddex712/Giants-Launcher/releases/tag/v0.10.1-giants.51)
+[![Build 52](https://img.shields.io/badge/release-build_52-ffcb54?style=flat-square)](https://github.com/Maddex712/Giants-Launcher/releases/tag/v0.10.1-giants.52)
 ![Platform](https://img.shields.io/badge/Android-arm64--v8a-3ddc84?style=flat-square)
 ![Portal](https://img.shields.io/badge/portal-solo-388bfd?style=flat-square)
 [![License](https://img.shields.io/badge/license-MIT-c8d1d9?style=flat-square)](LICENSE)
 
-[Download the APK](https://github.com/Maddex712/Giants-Launcher/releases/download/v0.10.1-giants.51/Giants-Launcher-0.10.1-giants.51-arm64-v8a.apk) · [Setup guide](GIANTS.md) · [Release notes](https://github.com/Maddex712/Giants-Launcher/releases/latest) · [Report a bug](https://github.com/Maddex712/Giants-Launcher/issues/new)
+[Download the APK](https://github.com/Maddex712/Giants-Launcher/releases/download/v0.10.1-giants.52/Giants-Launcher-0.10.1-giants.52-arm64-v8a.apk) · [Illustrated setup](docs/setup.md) · [Release notes](https://github.com/Maddex712/Giants-Launcher/releases/latest) · [Report a bug](https://github.com/Maddex712/Giants-Launcher/issues/new)
 
 </div>
 
 Pick up where you left off with your last Skylander waiting on the portal. Turn a figure to see its gear, look up the stars you missed in a chapter, or swap in a favorite without leaving the game.
 
+![Home with Thumpback on the portal](docs/images/home.png)
+
+[Watch the silent gameplay demo](https://github.com/Maddex712/Giants-Launcher/releases/download/v0.10.1-giants.52/Giants-Launcher-52-demo.mp4) · [Handheld compatibility](docs/setup.md#compatibility) · [Moving from a previous build](docs/setup.md#updating)
+
 ## Play on your handheld
 
-**Install the APK, select your Giants ISO and let the handheld prepare your gallery.** Build 51 reads the original models, animations, hats, gear, backgrounds, voices and Soul Gem movies from your copy of the game. Everything happens locally. No PC, external asset pack or launcher rebuild is required.
+**Install the APK, select your Giants ISO and let your handheld prepare the game.** Build 52 keeps the game inside Giants Launcher. One Android app, one icon. Your own Xbox 360 disc supplies the models, animations, hats, gear, backgrounds, voices and Soul Gem movies.
 
-1. **Install [Giants Launcher](https://github.com/Maddex712/Giants-Launcher/releases/latest)** and grant storage access. Use Android 9 or newer with a 64-bit ARM system and graphics drivers capable of running Arkeyan Giants. If you already use Arkeyan, back up your shared `Arkeyan` folder first and run one launcher at a time.
-2. **Press A on Select ISO** and choose a local Xbox 360 Skylanders Giants `.iso` from internal storage or your SD card. Keep the ISO in place. Allow about 2 GB of extra internal space for previews and tools, in addition to your ISO and the space needed to build the game.
-3. **Follow Android’s install prompts.** The gallery prepares alongside the game. Keep the launcher open while setup runs and approve both game installation prompts. If Android asks for permission to install apps, allow it for Giants Launcher. Choose **Retry** if Android interrupted setup during the permission change. If you already have Giants set up, the launcher checks your remembered ISO automatically.
-4. **Choose your Skylander.** Open Collection and hold A on a character to create and equip a new figure, or choose an existing one in Lineup. Press **Play** on Home.
+1. Install the [ARM64 APK](https://github.com/Maddex712/Giants-Launcher/releases/latest) on a compatible Android handheld. Allow storage access and check your controller on the device screen.
+2. Press **A** on **Select ISO** and choose your local Skylanders Giants `.iso`. Keep it accessible. Allow at least 6 GB of working space beyond your disc image.
+3. Keep Giants Launcher open through shader translation, compilation and movie preparation. The Gallery can finish first. Wait for **Play** on Home.
+4. Press **Y** for Collection. Hold **A** on a Skylander to create and equip your first figure. Return Home and press **Play**.
 
-[Gallery contents and repair](GIANTS.md#automatic-gallery) · [Compatibility](GIANTS.md#compatibility)
+[Follow the illustrated walkthrough](docs/setup.md) · [Gallery contents and repair](GIANTS.md#automatic-gallery)
 
-The APK contains the tools to prepare your own files. You supply the game. Saves and existing figure collections stay on your handheld. Windows, SteamOS and iOS cannot run this APK natively.
+The APK includes the tools to prepare your files on the handheld. You supply the game. No computer is needed. Windows, SteamOS and iOS cannot run this APK natively.
 
 ### Switch Skylanders during play
 
 Press **Android Back** to open the Giants drawer. Choose **Toy Box** to change your figure, or hold **View**, aim at a Skylander with the stick and release View to swap. Center the stick before releasing to cancel. The wheel uses your pins and recent figures. If there’s nobody else to swap to yet, it suggests eligible Skylanders from your Collection without saving over your wheel.
 
-**Fresh ISO install** — Both Android icons open Giants Launcher. Choose **Play** on Home. The custom menu loads automatically.
+![Quick swap in Giants](docs/images/wheel.png)
 
-**Updating from build 50** — Save and quit, then install the update over the existing launcher. Open **Giants Launcher** to play. It can recognize games built by that installation. An old game shortcut can still open the original app until you rebuild Giants with this version. See [Compatibility](GIANTS.md#compatibility) for other installs.
+**Already playing?** Save and quit, back up your shared `Arkeyan` folder, then install over your existing launcher. Use **More → Launcher options → General → Copy game** if offered. Test **Play** before considering removal of a separate game app. [Migration details](docs/setup.md#updating)
 
 ## One Skylander, one accessory
 
@@ -53,6 +57,13 @@ When you bring over an older portal, the launcher backs up the old assignment fi
 - **Collection** brings together 3D previews, hats, upgrade paths, alternate appearances and figure history. The camera turns horizontally at a fixed distance.
 - **Guide** tracks Story, Dares and Collections across 16 chapters. Museum, Soul Gems and Records give you other ways to browse.
 - **In game** opens a narrow drawer over the right side of the screen. Swap a figure, check achievements, adjust volume or return to the launcher. Gameplay can continue while the drawer is open.
+
+| Collection book | Figure mastery |
+| --- | --- |
+| ![Collection with Eruptor selected](docs/images/collection.png) | ![Thumpback mastery](docs/images/mastery.png) |
+| Browse by element and see which figures you still need. | Inspect an owned figure and press **Start**. Upgrades, equipped hat and Heroic Challenges come from the figure. Check off quests manually. |
+
+**Save snapshots** can run after play, daily or weekly while the launcher is open. **Launcher options → General** also checks GitHub for new versions. You choose when to download and confirm an update.
 
 ## Controller guide
 

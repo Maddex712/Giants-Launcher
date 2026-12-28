@@ -2,6 +2,7 @@
 // page (version, "Check now", credits and licenses). The logic is in launcher/updater.cpp (docs/updates.md).
 #include "launcher/ui/launcher_app.h"
 #include "launcher/env.h"
+#include "launcher/android_app.h"
 #include "shared/collection/datadir.h"
 #include "launcher/ui/launcher_ui.h"
 #include "launcher/ui/text_fit.h"
@@ -24,7 +25,7 @@ namespace launcher_ui
     namespace
     {
         constexpr float BannerH = ui::height::Large;
-        constexpr char Project[] = "https://github.com/mflr0/Arkeyan-Launcher";
+        constexpr char Project[] = "https://github.com/Maddex712/Giants-Launcher";
 
         int64_t Now() { return int64_t(std::time(nullptr)); }
 
@@ -48,6 +49,10 @@ namespace launcher_ui
 
     void App::StartUpdateCheck(bool manual)
     {
+#if defined(__ANDROID__)
+        androidapp::Handheld(manual ? "press" : "auto");
+        return;
+#endif
         if (m_updates.Busy() || m_downgradeOpen || ManagedByRecompLauncher())
             return;
         m_updateManual = manual;
@@ -536,6 +541,22 @@ namespace launcher_ui
     // Settings > Launcher: one check a day when it is on, nothing else is ever sent.
     void App::DrawUpdates()
     {
+#if defined(__ANDROID__)
+        if (ui::BeginSettings("##giantsupdates"))
+        {
+            const auto label = androidapp::Handheld("button");
+            auto build = LauncherEnv("GIANTS_INSTALLED_BUILD");
+            ui::SettingRow(build ? build : "Giants Launcher", androidapp::Handheld("status").c_str());
+            if (ui::Button(label.c_str(), {.disabled = label == "Working…" || m_launchPending ||
+                    !m_session.Running().empty() || m_s->installer.Running()}))
+                androidapp::Handheld("press");
+            bool enabled = ParseBool(SettingGet(m_config, "update", "auto_check", "1"));
+            ui::SettingRow("Check on startup", "Check GitHub for new builds. You choose when to install.");
+            if (ui::Toggle("##autoGiants", &enabled)) Set("update", "auto_check", enabled ? "1" : "0");
+            ui::EndSettings();
+        }
+        return;
+#endif
         const UpdateManager::State state = m_updates.Snapshot();
         const bool checking = state.phase == UpdateManager::Phase::Checking;
         if (!ui::BeginSettings("##updates"))

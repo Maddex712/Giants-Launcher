@@ -766,6 +766,13 @@ namespace launcher_ui
                 Toast(Tr("Game installed: press PLAY"), ui::ToastKind::Success);
             m_s->installView = false;
             RefreshInstall();
+#if defined(__ANDROID__)
+            if (!recovered && m_page == Page::Play)
+            {
+                m_giants.tab = 0;
+                GoTo(Page::Home);
+            }
+#endif
         }
         else if (progress.state == InstallProgress::State::Cancelled)
         {
@@ -861,11 +868,17 @@ namespace launcher_ui
     {
         // The weighted percentage is the one progress statement. Steps have very different costs.
         ImGui::Dummy(ImVec2(0, ui::space::XXS));
-        ui::ProgressBar(list.overall, -1, true);
+        const bool closing = running && list.current >= 0 && list.rows[size_t(list.current)].id == "finish";
+        if (closing)
+            ui::IndeterminateBar(-1);
+        else
+            ui::ProgressBar(list.overall, -1, true);
         std::string times;
         if (list.elapsedMs > 0)
             times = Tf("{} elapsed", InstallDuration(list.elapsedMs));
-        if (running)
+        if (closing)
+            times += "   ·   Finalizing the game on this device";
+        else if (running)
         {
             const std::string remaining = InstallTimeLeft(list.etaMs);
             if (!remaining.empty())

@@ -32,7 +32,7 @@ public class StartActivity extends Activity {
     private static final int REQUEST = 1;
     private static final String KIT = "skylanders-kit-android-arm64";
     private boolean asked;
-    private boolean started;
+    private boolean started, checking;
 
     static File kitFolder(Context context) {
         return new File(new File(context.getFilesDir(), "kit"), KIT);
@@ -101,7 +101,7 @@ public class StartActivity extends Activity {
         TextView text = new TextView(this);
         text.setText(message);
         layout.setBackgroundColor(0xff07182f);
-        if (hasAccess()) {
+        if (hasAccess() && !checking) {
             File cache = new File(Environment.getExternalStorageDirectory(), "Arkeyan/Giants/launcher-cache");
             android.graphics.Bitmap scene = android.graphics.BitmapFactory.decodeFile(new File(cache, "scenes/fullscreen_205.png").getPath());
             if (scene != null) {
@@ -113,21 +113,34 @@ public class StartActivity extends Activity {
             logo.setImageBitmap(android.graphics.BitmapFactory.decodeFile(new File(cache, "logo.png").getPath()));
             layout.addView(logo, -1, getResources().getDisplayMetrics().heightPixels / 3);
         }
-        text.setTextSize(24);
+        text.setTextSize(19);
         text.setTextColor(0xffffffff);
-        text.setPadding(48,32,48,32);
+        text.setPadding(16,12,16,22);
         text.setGravity(Gravity.CENTER);
         layout.addView(text);
         if (button != null) {
             Button press = new Button(this);
             press.setText(button);
-            press.setTextSize(22);
+            press.setTextSize(18);
+            press.setPadding(44,12,44,12);
             press.setTextColor(0xff07182f);
             press.setBackgroundColor(0xffffd04b);
             press.setOnClickListener(view -> action.run());
+            press.setFocusableInTouchMode(true);
+            press.setOnKeyListener((view, code, event) -> {
+                if (code != android.view.KeyEvent.KEYCODE_BUTTON_A &&
+                    code != android.view.KeyEvent.KEYCODE_BUTTON_START) return false;
+                if (event.getAction() == android.view.KeyEvent.ACTION_UP && !event.isCanceled()) view.performClick();
+                return true;
+            });
             layout.addView(press);
+            press.requestFocus();
         }
-        setContentView(layout);
+        android.widget.ScrollView scroll = new android.widget.ScrollView(this);
+        scroll.setFillViewport(true);
+        scroll.setBackgroundColor(0xff07182f);
+        scroll.addView(layout);
+        setContentView(scroll);
     }
 
     private void explain() {
@@ -136,8 +149,17 @@ public class StartActivity extends Activity {
     }
 
     private void prepare() {
-        if (started)
+        if (started || checking) return;
+        if (!getSharedPreferences("setup", MODE_PRIVATE).getBoolean("checked52", false)) {
+            checking = true;
+            Handheld.Report report = new Handheld.Report(this);
+            show(report.summary(), report.ok ? "Continue" : "Check again", () -> {
+                if (report.ok) getSharedPreferences("setup", MODE_PRIVATE).edit().putBoolean("checked52", true).apply();
+                checking = false;
+                prepare();
+            });
             return;
+        }
         started = true;
         final String stamp = stamp();
         final File kit = kitFolder(this), stampFile = new File(kit.getParentFile(), KIT + ".stamp");

@@ -93,7 +93,7 @@ public final class GiantsActivity extends SDLActivity {
         if(theater!=null)cinema=new File(theater);
         else watchChapter();
         super.onCreate(state);
-        if (!mBrokenLibraries) { loadingScreen(); if(cinema!=null)watchMovie(); }
+        if (!mBrokenLibraries && !PrivateGame.movies(variables)) { loadingScreen(); if(cinema!=null)watchMovie(); }
     }
 
     private android.widget.LinearLayout loading;
@@ -139,7 +139,7 @@ public final class GiantsActivity extends SDLActivity {
                     f.seek(f.length()-size);
                     byte[] bytes=new byte[size];f.readFully(bytes);
                     String text=new String(bytes,StandardCharsets.UTF_8);
-                    if(text.contains("pipelines ready after")||text.contains("title.bld ->")||text.contains("[gamemenu] opened")){
+                    if(text.contains("pipelines ready after")||text.contains("title.bld ->")||text.contains("[gamemenu] opened")||text.contains("[toybox] wheel for")){
                         dismissLoading();return;
                     }
                     if(text.contains("pipeline list:"))stage="Preparing graphics";
@@ -154,7 +154,8 @@ public final class GiantsActivity extends SDLActivity {
     @Override public void loadLibraries() {
         try {
             PackageManager pm = getPackageManager();
-            String apk = pm.getApplicationInfo(GAME, 0).sourceDir;
+            File runtime = PrivateGame.file(this, PrivateGame.movies(getIntent().getStringArrayExtra("environment")));
+            String apk = runtime.isFile() ? runtime.getPath() : pm.getApplicationInfo(GAME, 0).sourceDir;
             if (!apk.equals(getIntent().getStringExtra("verifiedGame")))
                 throw new IllegalStateException("Giants was updated. Please launch it again.");
             library = apk + "!/" + GameRuntime.LIB;

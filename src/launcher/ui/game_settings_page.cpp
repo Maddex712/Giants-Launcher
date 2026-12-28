@@ -644,8 +644,9 @@ namespace launcher_ui
                 std::error_code ec;
                 if(std::filesystem::is_regular_file(scene,ec))file=scene;
             }
-            if(!giants_saves::scan(base/entry.stamp,entry.files==1).safe()){
-                label="Check failed";
+            const auto check = giants_saves::scan(base/entry.stamp, true);
+            if(!check.safe() || (check.checked != 1 && check.checked != 5)){
+                label=check.safe() ? "Partial autosave" : "Check failed";
                 m_giants.invalidBackups.insert(entry.stamp);
             }
             m_giants.backupArt[entry.stamp]={label,datadir::Text(file)};
@@ -701,6 +702,10 @@ namespace launcher_ui
             ui::color::Dim);
         ui::ButtonOptions folder;
         folder.icon = ui::Icon::Folder;
+        if (ui::Button("Back up now", { .disabled = running })) {
+            Toast(SnapshotGiants() ? "Save backup checked. Only changes are copied." : "Could not back up your saves.");
+        }
+        ImGui::SameLine(0, ui::space::S);
         if (ui::Button(Tr("Show in folder"), folder))
         {
             std::filesystem::path saves = savebackup::Root(m_s->game.id);

@@ -343,7 +343,88 @@ public class LauncherActivity extends SDLActivity {
         return label;
     }
 
+    private final LauncherUpdates updates = new LauncherUpdates(this);
+    private volatile long privateVersion;
+    private volatile String migration;
+    private volatile boolean moving;
+    private long checked;
+    private String legacy, pad;
+
+    private void refreshDevice() {
+        long now = android.os.SystemClock.uptimeMillis();
+        if (pad != null && now - checked < 1500) return;
+        checked = now;
+        pad = Handheld.pad();
+        try {
+            legacy = getPackageManager().getApplicationInfo(GiantsActivity.GAME,0).sourceDir;
+        } catch (PackageManager.NameNotFoundException missing) { legacy = null; }
+    }
+
+    public String handheld(String action) {
+        switch (action) {
+            case "check":
+                runOnUiThread(() -> {
+                    if (!isFinishing()) new android.app.AlertDialog.Builder(this)
+                            .setMessage(new Handheld.Report(this).summary())
+                            .setPositiveButton("Done", null).show();
+                });
+                return "";
+            case "game-process":
+                android.app.ActivityManager manager = getSystemService(android.app.ActivityManager.class);
+                if (manager == null) return "unknown";
+                java.util.List<android.app.ActivityManager.RunningAppProcessInfo> processes;
+                try { processes = manager.getRunningAppProcesses(); }
+                catch (SecurityException unavailable) { return "unknown"; }
+                if (processes == null) return "unknown";
+                boolean launcher = false;
+                for (android.app.ActivityManager.RunningAppProcessInfo process : processes) {
+                    if ((getPackageName() + ":game").equals(process.processName)) return "running";
+                    if (process.pid == android.os.Process.myPid()) launcher = true;
+                }
+                return launcher ? "stopped" : "unknown";
+            case "pad": refreshDevice(); return pad;
+            case "move":
+                refreshDevice();
+                if (!moving && legacy != null && !PrivateGame.file(this,false).isFile()) {
+                    final String source = legacy;
+                    moving = true;
+                    migration = "Copying and verifying the existing game…";
+                    new Thread(() -> {
+                        migration = stageGame("G"+source) == 1 ? null :
+                                "Unable to verify. Rebuild from your ISO. Your old installation is unchanged.";
+                        moving = false;
+                    }, "GiantsMigration").start();
+                }
+                return "";
+            case "remove":
+                if (!moving && PrivateGame.file(this,false).isFile())
+                    runOnUiThread(() -> uninstallGame(GiantsActivity.GAME));
+                return "";
+            case "migration":
+                refreshDevice();
+                if (legacy == null) return "";
+                if (moving) return "busy";
+                if (PrivateGame.file(this,false).isFile()) return "ready";
+                return migration == null ? "legacy" : migration;
+            default: return updates.command(action);
+        }
+    }
+
+    public long stageGame(String source) {
+        boolean movies = source.startsWith("M");
+        if (!PrivateGame.stage(this, source.substring(1), movies)) return 0;
+        if (!movies) privateVersion = 0;
+        return 1;
+    }
+
     public long installedVersion(String packageName) {
+        if (GiantsActivity.GAME.equals(packageName)) {
+            if (privateVersion == 0) {
+                PackageInfo game = PrivateGame.inspect(this, PrivateGame.file(this, false));
+                privateVersion = game == null ? -1 : game.getLongVersionCode();
+            }
+            if (privateVersion > 0) return privateVersion;
+        }
         try {
             return getPackageManager().getPackageInfo(packageName, 0).getLongVersionCode();
         } catch (PackageManager.NameNotFoundException e) {

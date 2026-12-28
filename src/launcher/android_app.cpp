@@ -175,6 +175,11 @@ namespace androidapp
         }
     }
 
+    bool StageGame(const std::string& path, bool movies)
+    {
+        return Version("stageGame", (movies ? "M" : "G") + path) == 1;
+    }
+
     int64_t InstalledVersion(const std::string& package) { return Version("installedVersion", package); }
 
     int64_t ApkVersion(const std::string& apk) { return Version("apkVersion", apk); }
@@ -418,6 +423,7 @@ namespace androidapp
         return result;
     }
 
+    std::string Handheld(const std::string& action) { return ActivityText("handheld", &action); }
     std::string GalleryProgress() { return ActivityText("galleryProgress", nullptr); }
 
     std::string LocalDiscPath(const std::string& document) { return ActivityText("localDiscPath", &document); }
