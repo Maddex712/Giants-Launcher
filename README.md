@@ -9,6 +9,10 @@
 ![Portal](https://img.shields.io/badge/portal-solo-388bfd?style=flat-square)
 [![License](https://img.shields.io/badge/license-MIT-c8d1d9?style=flat-square)](LICENSE)
 
+[![Total release downloads](https://img.shields.io/github/downloads/Maddex712/Giants-Launcher/total?style=flat-square&label=Downloads&color=brightgreen)](https://github.com/Maddex712/Giants-Launcher/releases)
+[![Stars](https://img.shields.io/github/stars/Maddex712/Giants-Launcher?style=flat-square&label=Stars&logo=github)](https://github.com/Maddex712/Giants-Launcher/stargazers)
+[![Buy Me a Coffee](https://img.shields.io/badge/Buy%20Me%20a%20Coffee-Maddex712-FFDD00?style=flat-square&logo=buymeacoffee&logoColor=black)](https://buymeacoffee.com/maddex712)
+
 [Download the APK](https://github.com/Maddex712/Giants-Launcher/releases/download/v0.10.1-giants.52/Giants-Launcher-0.10.1-giants.52-arm64-v8a.apk) · [Illustrated setup](docs/setup.md) · [Release notes](https://github.com/Maddex712/Giants-Launcher/releases/latest) · [Report a bug](https://github.com/Maddex712/Giants-Launcher/issues/new)
 
 </div>
