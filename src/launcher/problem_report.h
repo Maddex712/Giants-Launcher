@@ -1,0 +1,45 @@
+#pragma once
+
+// "Report a problem" as a file (docs/support.md): the launcher's report (report.h) written to the Desktop, or to the logs folder
+// when the Desktop cannot be written, and shown in the file manager. The Support page and the crash dialog both make it, and the
+// game's own F3 menu writes the same sections.
+#include "launcher/launcher.h"
+#include <filesystem>
+#include <string>
+
+namespace launcher_report
+{
+    struct Sources;
+}
+
+// The sources of a report for the game in `config`: the logs folders, `configPath`, the kit, the disc image, the player's names.
+launcher_report::Sources CurrentReportSources(
+    const std::string& configPath, const LauncherConfig& config, const std::string& gameId, const std::string& iso);
+
+struct SavedReport
+{
+    std::filesystem::path file; // empty: not saved
+    std::string error;
+};
+
+// Builds the report and saves it as ArkeyanLauncher-report-<time>.txt; the folder is shown in the file manager when `show`.
+SavedReport SaveProblemReport(const std::string& configPath, const LauncherConfig& config, const std::string& gameId,
+    const std::string& iso, bool show = true);
+
+// Saves a report already built (the Support page shows it before it is saved).
+SavedReport SaveProblemReportText(const std::string& text, bool show = true);
+
+// Opens a new GitHub issue about the game, for the player to attach the report to; only a button calls it. `reportFile` is
+// the saved report's name without its folder (empty: not saved yet).
+void OpenProblemIssue(const GameInfo& game, const std::string& reportFile);
+
+// The crash dialog's Report: writes the same report file as Settings > Support, shows it in the file manager and opens a
+// GitHub issue to attach it to.
+void ReportGameStopped(const GameInfo& game, int exitCode, const std::string& configPath, const LauncherConfig& config,
+    const std::string& iso);
+
+// "The game stopped unexpectedly" as a system message box: Report, Copy log (the box stays), Close. For a game started from
+// its shortcut without the launcher's window; the window shows its own dialog (launcher_ui, DrawGameStopped).
+struct SDL_Window;
+void ShowGameStopped(const GameInfo& game, int exitCode, const std::string& configPath, const LauncherConfig& config,
+    const std::string& iso, SDL_Window* parent = nullptr);

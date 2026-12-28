@@ -1,0 +1,170 @@
+#pragma once
+
+#include "shared/art/disc_languages.h"
+#include <cstdint>
+#include <functional>
+#include <map>
+#include <span>
+#include <string>
+#include <utility>
+#include <string_view>
+#include <vector>
+
+// A disc release a runtime was recompiled from, identified by its default.xex.
+struct GameRelease
+{
+    const char* label;            // shown to the player, e.g. "USA, Europe"
+    uint32_t titleId;
+    uint32_t mediaId;
+    uint32_t version;             // XEX execution info version
+    const char* defaultXexSha256; // lowercase hex
+    // SHA-256 of its loaded image (the decrypted, decompressed executable), lowercase hex. A disc of another edition with
+    // this image runs the same game code: only its XEX header (region, media ID, version) differs.
+    const char* imageSha256;
+    // The fingerprint of a good copy's files (disccheck::ComputeDigest: the same for every image layout), lowercase hex;
+    // nullptr: no good copy of this edition known. "Check the image" compares with it (disc_check.h).
+    const char* contentSha256 = nullptr;
+};
+
+enum class GamePlatform
+{
+    Xbox360,
+    Wii
+};
+
+struct GameInfo
+{
+    const char* id; // settings file section
+    const char* name; // display name
+    std::span<const GameRelease> releases;
+    const char* runtime; // current executable filename
+    const char* legacyRuntime = nullptr; // accepted for existing installs
+    GamePlatform platform = GamePlatform::Xbox360;
+    const char* discId = nullptr; // Wii release supported by the kit
+};
+
+// Runtime registry (launcher_games.cpp).
+extern const std::span<const GameInfo> g_games;
+extern const char* const g_launcherName; // folder of the settings file in the user's data directory
+
+const GameInfo* FindGame(std::string_view id);
+
+enum class GameSourceStatus
+{
+    Ok,
+    NotFound,
+    Unreadable,
+    Folder, // extracted game folder: the disc reader only reads images for now
+    NotXboxDisc, // no XDVDFS volume, or the image is cut short before it
+    NotXbox360Game, // XDVDFS volume without default.xex (original Xbox or data disc)
+    Damaged, // default.xex missing bytes or not an XEX2 executable
+    WrongGame, // another title ID
+    WrongVersion, // this title, but a default.xex no runtime was recompiled from
+};
+
+struct GameSourceCheck
+{
+    GameSourceStatus status{};
+    std::string message; // why the source can't be used, for the player
+    std::string xexSha256; // install identity (Ok only): default.xex SHA-256 on Xbox, "rvz-<disc id>" on Wii
+    std::string
+        otherGame; // WrongGame, when the disc is another supported game: its id ("This disc is Spyro's Adventure")
+    art::DiscLanguages languages; // the text and voice languages the disc holds (Ok only; empty lists: not known)
+    // WrongVersion: what "Copy disc details" puts on the clipboard for a "New disc edition" issue (the game, its ids,
+    // region and languages, default.xex's size and SHA-256, the image's size, the launcher's version; nothing else).
+    std::string discDetails;
+};
+
+std::string Sha256Hex(std::span<const uint8_t> data); // lowercase hex
+// Reads only the RVZ header and its uncompressed copy of the Wii disc header; empty if incomplete or invalid.
+std::string ReadRvzDiscId(std::span<const uint8_t> header);
+
+// Checks that `path` is a disc image of one of `game`'s known releases, or the folder of the copied game data
+// (shared/collection/game_data.h). `progress`, when set, receives
+// a 0..1 fraction and a short description of the current step; it may be called from a worker thread.
+using GameSourceProgress = std::function<void(float, std::string_view)>;
+GameSourceCheck CheckGameSource(const std::string& path, const GameInfo& game, const GameSourceProgress& progress = {});
+
+// The disc images (.iso, .rvz) directly in `folder` (not in its subfolders, no links), each with the game it holds: the
+// first by name for each game. Files that hold no known game are left out. Reads each image's default.xex: a worker's job.
+struct FoundDisc
+{
+    std::string game; // GameInfo::id
+    std::string path;
+};
+std::vector<FoundDisc> FindDiscs(const std::string& folder);
+
+// Name and icon from the XDBF resource of a verified default.xex. Game content: keep it in memory only.
+struct TitleMetadata
+{
+    std::string name;
+    std::vector<uint8_t> iconPng;
+    uint32_t titleId = 0;
+};
+TitleMetadata ReadTitleMetadata(const std::vector<uint8_t>& xex);
+
+// Settings file: "[section]" lines, "key=value" lines, '#' comment lines. Keys before any section go to "".
+using LauncherConfig = std::map<std::string, std::map<std::string, std::string>>;
+std::string LauncherConfigPath();
+// The game of that id when it is shown to the player (today every game of the table is).
+const GameInfo* FindEnabledGame(std::string_view id, const LauncherConfig& config);
+LauncherConfig LoadLauncherConfig(const std::string& path);
+bool SaveLauncherConfig(const std::string& path, const LauncherConfig& config);
+// What a game changed in the settings file it was given (`after` against `before`, what it was given) put into `config`;
+// the rest of `config` stays as the launcher has it now (an install finished meanwhile, another game's settings).
+void MergeGameChanges(LauncherConfig& config, const LauncherConfig& before, const LauncherConfig& after);
+// After "Uninstall everything" has removed the settings file: SaveLauncherConfig writes nothing any more.
+void FreezeLauncherConfig();
+
+// The environment a game or a builder is started with: the launcher's own, and every variable of the ARKEYAN_ family set under one of
+// its names also under the others (SKY_X, SSA_X; SKY_LAUNCHER_X, SKYLAUNCHER_X, SSA_LAUNCHER_X), without replacing one already set. A
+// game built by an older kit reads only the SSA_ names, a newer one the SKY_ names (shared/env.h). The launcher's own environment is
+// not changed. The caller passes it as SDL_PROP_PROCESS_CREATE_ENVIRONMENT_POINTER and destroys it (SDL_DestroyEnvironment).
+// `set`: variables given on top (a game's settings: GameLaunch), each under all its names, replacing what they held.
+// Linux: a launcher started by Steam (a non-Steam game in Game Mode) carries Steam's own libraries in LD_LIBRARY_PATH,
+// which the game's display drivers then load instead of the system's (issue #22). The game gets the library path Steam
+// saved before its own (SYSTEM_LD_LIBRARY_PATH), else the path without Steam's runtime folders; empty: unset.
+std::string GameLibraryPath(const char* libraryPath, const char* systemLibraryPath);
+struct SDL_Environment;
+SDL_Environment* CreateGameEnvironment(const std::vector<std::pair<std::string, std::string>>& set = {});
+// Sets a variable under all its names, replacing what they held.
+void SetGameVariable(const char* currentName, const char* value);
+// Removes a variable under all its names ("SKY_LAUNCHER_SHOTS" also removes SKYLAUNCHER_SHOTS and SSA_LAUNCHER_SHOTS).
+void UnsetGameVariable(const char* currentName);
+
+// The command line: `--game <id>` opens that game, `--play` starts it once its disc is checked (the desktop shortcut runs
+// `Arkeyan Launcher --game <id> --play`), `--help` shows the options. `--after-update` is what the self-update's restart
+// adds: the new launcher waits for the old one to close (single_instance.h). Anything else is listed in `unknown` and ignored.
+struct LauncherArguments
+{
+    std::string game;
+    bool play = false;
+    bool help = false;
+    bool afterUpdate = false;
+    std::string toybox; // --toybox <id>: the Toy Box window of that game, while it runs (docs/toybox_window.md)
+    // --disc-digest <image>: prints the fingerprint of that disc's files (disc_check.h) and exits, for a release's
+    // GameRelease::contentSha256. Not in --help.
+    std::string discDigest;
+    // --prepare --disc-<game>=<disc>: builds those games with no window, for RecompLauncher (prepare.h).
+    bool prepare = false;
+    bool downloadCompiler =
+        false; // --download-compiler: the player allowed the build's compiler download (Windows, Linux)
+    std::vector<std::pair<std::string, std::string>> discs;
+    std::vector<std::string> unknown;
+};
+LauncherArguments ParseLauncherArguments(int argc, const char* const* argv);
+// Started by RecompLauncher (RECOMPLAUNCHER=1, docs/recomplauncher.md): it installs our releases, so nothing updates here.
+bool ManagedByRecompLauncher();
+const char* LauncherUsage();
+
+// The languages the game's disc holds, kept in the game's section after each disc check ("disc_text_languages",
+// "disc_voice_languages": codes joined by commas) so a restart shows them before the disc is read again. Empty lists remove the keys.
+void StoreDiscLanguages(LauncherConfig& config, std::string_view game, const art::DiscLanguages& languages);
+art::DiscLanguages StoredDiscLanguages(const LauncherConfig& config, std::string_view game);
+// Whether a language list offers `code`: the empty list (not known) offers every code, and the empty code ("Same as text") is always offered.
+bool OffersLanguage(const std::vector<std::string>& onDisc, std::string_view code);
+
+// Picks the game's disc image: the command-line path, else the remembered one, else asks with a file dialog
+// and remembers the answer. `--select-iso` or holding Option (macOS) at startup asks again.
+// Returns an empty string when the program should quit. Never shows UI unless `interactive`.
+std::string ResolveGameSource(int argc, char** argv, const GameInfo& game, bool interactive);

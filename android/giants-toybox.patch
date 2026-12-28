@@ -1,0 +1,2648 @@
+--- a/draw.cpp
++++ b/draw.cpp
+@@ -1,4 +1,9 @@
++#include "launcher/ui/giants_copy.h"
++#include <sstream>
++#include <unordered_map>
+ #include "host/toybox/draw.h"
++#include "host/toybox/real_copy.h"
++#include <cstdlib>
+ #include "game.h"
+ #include "host/toybox/online_banner.h"
+ #include "host/gamemenu.h"
+@@ -38,6 +43,57 @@
+ #include <string>
+ #include <vector>
+ 
++#include "launcher/ui/giants_portal.h"
++#include <cstring>
++#include <atomic>
++#include <jni.h>
++static std::atomic<uint64_t> menuVisibleAt{0};
++static std::atomic<int> panelRequest{0};
++static std::atomic<bool> refreshPending{false};
++static std::atomic<bool> editingChanged{false}, panelShowing{false};
++static void askBeforeLeaving(void*){
++    auto& m=toybox::Get();
++    if(!m.open||m.screen!=toybox::Screen::Stats||!m.dialogs.empty()||!m.stats.Changed())return;
++    int figure=m.stats.figure;
++    m.dialogs.push_back({"Keep your changes?","Review before leaving this figure.",{"Save","Discard","Keep editing"},2,false,
++        [figure](int choice){
++            auto& m=toybox::Get();
++            if(choice<0||choice>=2||!m.open||m.screen!=toybox::Screen::Stats||m.stats.figure!=figure)return;
++            int row=int(m.StatsRows().size())-1-choice;
++            if(row<0)return;
++            if(m.stats.row!=row)m.FocusStatsRow(row);
++            m.FocusStatsRow(row);
++        }});
++    editingChanged=false;
++    m.Touch();
++}
++// The host caches clean overlays. Request redraws on SDL's game thread
++// even when the user has disabled the FPS counter.
++static void refreshPanel(void*){
++    auto& m=toybox::Get();
++    if(m.open && (m.screen==toybox::Screen::Menu || m.screen==toybox::Screen::Home || m.screen==toybox::Screen::Wheel || m.screen==toybox::Screen::Add || m.screen==toybox::Screen::Figure || m.screen==toybox::Screen::Stats))m.Touch();
++    if(!m.open || m.screen!=toybox::Screen::Menu){menuVisibleAt=0;panelRequest=0;}
++    refreshPending=false;
++}
++static Uint32 redrawOnce(void*,SDL_TimerID,Uint32){
++    if(!SDL_RunOnMainThread(refreshPanel,nullptr,false))refreshPending=false;
++    return 0;
++}
++static void schedulePanel(Uint32 delay){
++    if(!refreshPending.exchange(true) && !SDL_AddTimer(delay,redrawOnce,nullptr))refreshPending=false;
++}
++extern "C" JNIEXPORT jboolean JNICALL
++Java_org_arkeyan_launcher_GiantsActivity_quickPanel(JNIEnv*,jclass,jint request){
++    if(request==4){
++        if(editingChanged.load())return SDL_RunOnMainThread(askBeforeLeaving,nullptr,false);
++        if(!panelShowing.load())return false;
++    }
++    uint64_t stamp=menuVisibleAt.load();
++    if(!stamp || SDL_GetTicks()-stamp>750)return false;
++    if(request){panelRequest.store(request); SDL_RunOnMainThread(refreshPanel,nullptr,false);}
++    return true;
++}
++namespace gpu { uint64_t FramesPresented(); }
+ using namespace collection;
+ 
+ namespace toybox
+@@ -163,14 +219,19 @@
+ 
+         // --- Primitives (tuned for the software rasteriser: baked round shapes, opaque rectangles as copies) ----------
+ 
++        float OdinSize(float size)
++        {
++            return size < 19 ? std::min(19.f, size + 3.f) : size;
++        }
++
+         ImVec2 Measure(ImFont* font, float size, const std::string& text)
+         {
+-            return font->CalcTextSizeA(size, FLT_MAX, 0, text.c_str());
++            return font->CalcTextSizeA(OdinSize(size), FLT_MAX, 0, text.c_str());
+         }
+ 
+         void Text(ImFont* font, float size, ImVec2 at, uint32_t rgb, const std::string& text, int alpha = 255)
+         {
+-            g_draw->AddText(font, size, ImVec2(std::round(at.x), std::round(at.y)), Rgb(rgb, alpha), text.c_str());
++            g_draw->AddText(font, OdinSize(size), ImVec2(std::round(at.x), std::round(at.y)), Rgb(rgb, alpha), text.c_str());
+         }
+ 
+         void TextCentered(ImFont* font, float size, ImVec2 center, uint32_t rgb, const std::string& text)
+@@ -380,7 +441,8 @@
+         // A row or card that takes the focus: lit and ringed when focused.
+         void FocusBox(ImVec2 min, ImVec2 max, bool focused, float radius, uint32_t fill)
+         {
+-            Box(min, max, focused ? Look::CardSelected : fill, Look::CardBorder, radius, 1);
++            Box(min,max,focused?0x194B70:fill==Look::Raised?0x102D4C:fill,focused?0xFFCF52:0x265272,radius,1);
++            if(focused)RoundRect({min.x+3,min.y+7},{min.x+7,max.y-7},0xFFCF52,2);
+             if (focused)
+                 FocusRing(min, max, radius);
+         }
+@@ -918,7 +980,7 @@
+                 if (CardStack(model, f, center, diameter + 8))
+                     return;
+             }
+-            if (ArtworkPicture(f.toy, f.variant, center, diameter + 24))
++            if (ArtworkPicture(f.toy, f.variant, center, diameter + 24, false))
+             {
+                 BottomBadge(model, f, center, diameter);
+                 return;
+@@ -1001,7 +1063,8 @@
+ 
+         void Panel(ImVec2 min, ImVec2 max, float alpha = 1)
+         {
+-            Box(min, max, Look::Panel, Look::PanelBorder, look::Radius::Panel, 1, alpha);
++            Box(min,max,0x071B35,0x32618B,18,1,.91f*alpha);
++            RoundRect({min.x+19,min.y},{min.x+std::min(105.f,(max.x-min.x)*.42f),min.y+3},0x73EBFA,1.5f);
+         }
+ 
+         // --- Button hints ---------------------------------------------------------------------------------------------
+@@ -1196,15 +1259,15 @@
+         }
+ 
+         // From `left`, on `centerY`; returns the right edge.
+-        float HintsFrom(float left, float centerY, const std::vector<HintItem>& hints)
++        float HintsFrom(float left, float centerY, const std::vector<HintItem>& hints, float fontSize=14)
+         {
+             float x = left;
+             for (const HintItem& hint : hints)
+             {
+                 const float start = x;
+                 x += HintButton(hint.button, x, centerY, true) + 8;
+-                TextMiddle(g_bold, 14, x, centerY, Look::TextSoft, hint.text);
+-                x += Measure(g_bold, 14, hint.text).x + 22;
++                TextMiddle(g_bold, fontSize, x, centerY, Look::TextSoft, hint.text);
++                x += Measure(g_bold, fontSize, hint.text).x + 22;
+                 // Every hint is a button for a pointer too, as the pad's (a touch screen has no pad, no keys); LB / RB's
+                 // left half goes back a section, its right half forward. The wheel's hold (V) has no command.
+                 const Command command = HintCommand(hint.button);
+@@ -1234,8 +1297,11 @@
+         // The hints of a Toy Box screen without the rail (the Figure page, Add a figure...): the bottom right.
+         void Footer(const std::vector<HintItem>& hints)
+         {
+-            if (!g_under)
+-                Hints(1248, 692, hints);
++            if (!g_under){
++                Fill({0,670},{1280,720},0x04122B,.93f);
++                Fill({32,670},{1248,672},0x39769A);
++                Hints(1248,695,hints);
++            }
+         }
+ 
+         // The hints of a page beside the rail: a bar along its bottom, under a line, from its left (the launcher's).
+@@ -1268,11 +1334,22 @@
+ 
+         // --- Shared parts -----------------------------------------------------------------------------------------------
+ 
++        void GiantsSky();
++        std::string GiantsAsset(const char* file);
++        bool IdleFigure(const Figure&,ImVec2,float zoom=1);
++        void FigurePreview(Model& model,const Figure& f,ImVec2 center){
++            if(IdleFigure(f,center,1.09f)){
++                if(model.dialogs.empty()&&!g_under&&!gamemenu::Current().reduceMotion)schedulePanel(50);
++            }else HeroPortrait(model,f,center,148);
++        }
+         void Header(const std::string& title, const std::string& subtitle)
+         {
+-            float width = Title(title, ImVec2(32, 24), 28);
+-            if (!subtitle.empty())
+-                TextMiddle(g_bold, 16, 32 + width + 16, 42, Look::TextDim, subtitle);
++            GiantsSky();
++            Fill({0,0},{1280,77},0x04122B,.90f);
++            Fill({32,76},{1248,78},0x39769A);
++            PictureAt(GiantsAsset("logo.png"),{734,39},114,false);
++            TextMiddle(g_title,30,247,subtitle.empty()?39:26,0xFFCF52,Fit(g_title,30,title,410));
++            if(!subtitle.empty())TextMiddle(g_bold,18,248,56,0x9DEBF8,Fit(g_bold,18,subtitle,410));
+         }
+ 
+         // --- The player's profile: ARKEYAN_PLAYER_NAME and its picture (host/profiles.h) ------------------------------------
+@@ -1357,18 +1434,24 @@
+ 
+         // --- The rail: the full screens' pages, the game's name above, the profile below ---------------------------------
+ 
++        std::string GiantsAsset(const char* file);
++
++        constexpr uint32_t Ice = 0x73EBFA, Sun = 0xFFCF52, Midnight = 0x07172E;
++        void GiantsSky(){
++            Fill({0,0},{1280,look::CanvasHeight()},Midnight);
++            PictureAt(GiantsAsset("scenes/fullscreen_205.png"),{640,360},1280,false);
++            Fill({0,0},{1280,look::CanvasHeight()},0x03152F,.58f);
++        }
++
+         void DrawRail(Model& model)
+         {
+             using namespace look;
+             using look::CanvasWidth, look::CanvasHeight;
+-            Fill(ImVec2(0, 0), ImVec2(RailWidth, CanvasHeight()), Colour::Surface);
+-            Fill(ImVec2(RailWidth - 1, 0), ImVec2(RailWidth, CanvasHeight()), Colour::Hairline);
+             const float x = RailPadX, right = RailWidth - RailPadX;
+-            std::string title = GameTitle(model);
+-            float size = 17;
+-            while (size > 12 && Measure(g_title, size, title).x > right - x - 24)
+-                size -= 1;
+-            Text(g_title, size, ImVec2(x + 12, RailPadTop), Look::Accent, title);
++            Fill({0,0},{RailWidth,CanvasHeight()},Midnight,.96f);
++            Fill({RailWidth-1,0},{RailWidth,CanvasHeight()},Colour::Hairline);
++            PictureAt(GiantsAsset("logo.png"),{RailWidth/2,103},154,false);
++            Fill({x,151},{right,152},Colour::Hairline);
+             static const Icon Icons[] = { Icon::ToyBox, Icon::Trophy, Icon::Sliders, Icon::Plus, Icon::Gamepad,
+                 Icon::Activity };
+             const std::string labels[] = { "Toy Box", L("Achievements", "Succès"), L("Settings", "Réglages"),
+@@ -1379,29 +1462,26 @@
+                 const Page page = Page(i);
+                 ImVec2 a(x, RailRowTop(i)), b(right, RailRowTop(i) + RailRowHeight);
+                 bool selected = page == current;
+-                if (selected)
+-                {
+-                    RoundRect(a, b, Colour::Raised2, Radius::Control);
+-                    RoundRect(ImVec2(a.x, a.y + 10), ImVec2(a.x + 4, b.y - 10), Look::Accent, 2);
+-                }
+-                const float cy = (a.y + b.y) / 2;
+-                uint32_t ink = selected ? Colour::Text : Colour::TextSoft;
+-                DrawIcon(Icons[i], ImVec2(a.x + 12 + 9, cy), 18, ink);
+-                TextMiddle(selected ? g_black : g_bold, 15, a.x + 12 + 18 + 12, cy, ink,
+-                    Fit(g_bold, 15, labels[i], b.x - a.x - 54));
+-                if (page == Page::Performance && gamemenu::Current().debugScreen)
+-                    Disc(ImVec2(b.x - 14, cy), 8, Look::Accent);
+-                if (model.railFocus && model.railRow == i)
+-                    FocusRing(a, b, Radius::Control);
++                bool cursor=model.railFocus && model.railRow==i;
++                const bool lit=cursor || (selected&&!model.railFocus);
++                Box(a,b,lit?Sun:selected?Colour::Raised2:Colour::Surface,
++                    lit?Sun:Colour::Hairline,12,1);
++                const float cy=(a.y+b.y)/2;
++                const uint32_t ink=lit?Midnight:Colour::Text;
++                DrawIcon(Icons[i],{a.x+23,cy},22,lit?Midnight:Ice);
++                TextMiddle(g_black,21,a.x+44,cy,ink,Fit(g_black,21,labels[i],b.x-a.x-52));
++                if(page==Page::Performance && gamemenu::Current().debugScreen)
++                    Disc({b.x-10,cy},7,lit?Midnight:Ice);
++                if(cursor) FocusRing(a,b,12,Colour::Text);
+                 AddHit(a, b, [&model, page] { model.OpenPage(page); });
+                 g_hits.back().target = "rail=" + std::to_string(i);
+             }
+             g_railFocus = model.railFocus; // after the rail's own ring: the page drawn next hides its own
+             // The profile at the bottom.
+-            const float cy = CanvasHeight() - 28 - 18;
++            const float cy = CanvasHeight() - (model.screen==Screen::Settings ? 100 : 46);
+             Avatar(ImVec2(x + 12 + 14, cy), 28);
+-            TextMiddle(g_bold, 14, x + 12 + 28 + 10, cy, Colour::TextSoft,
+-                Fit(g_bold, 14, PlayerName(), right - (x + 12 + 28 + 10)));
++            TextMiddle(g_black, 19, x + 12 + 28 + 10, cy, Colour::TextSoft,
++                Fit(g_black, 19, PlayerName(), right - (x + 12 + 28 + 10)));
+         }
+ 
+         // The toasts (look.h): small cards in the corners. Over the game an achievement rests at the top right, a figure
+@@ -1492,7 +1572,9 @@
+                 edgeY = CanvasHeight() - ToastMargin;
+                 break;
+             case ToastPlace::OnPage:
+-                edgeX = PageRight;
++                // Keep the action buttons accessible while a placement is pending.
++                left = model.screen == Screen::Home;
++                edgeX = left ? PageLeft : PageRight;
+                 edgeY = FooterTop() - 12;
+                 break;
+             }
+@@ -1621,7 +1703,7 @@
+                 if (&grid == &model.list)
+                     model.FocusCell(first, false);
+             }
+-            grid.ShowSection(section);
++            if(section>=0 && section<int(grid.sections.size()))grid.ShowSection(section);
+         }
+ 
+         // Returns the strip's height.
+@@ -1714,8 +1796,15 @@
+         {
+             float width = b.x - a.x, cx = (a.x + b.x) / 2;
+             Box(a, b, cursor ? Look::CardSelected : Look::Surface, Look::CardBorder, look::Radius::Card, 1);
+-            const ImVec2 picture(cx, a.y + 14 + 34);
+-            CardPortrait(model, f, picture, 68, grey);
++            const bool large=b.y-a.y>=190;
++            const float nameY=large ? b.y-51 : a.y+102;
++            const float size=large ? (width>190 ? 21 : 17) : 14;
++            const int diameter=large ? int(std::min(width-32,b.y-a.y-96)) : 68;
++            const ImVec2 picture(cx, large ? (a.y+nameY-14)/2 : a.y+48);
++            if (large && cursor && !grey && !g_under && model.screen==Screen::Home &&
++                model.dialogs.empty() && IdleFigure(f,picture,diameter/147.f)){
++                if(!gamemenu::Current().reduceMotion)schedulePanel(50);
++            } else CardPortrait(model, f, picture, diameter, grey);
+             if (model.OutOfHealth(f))
+                 OutOfHealthCross(picture, 24);
+             collection::Card card = model.CardFor(f);
+@@ -1723,31 +1812,32 @@
+             const uint32_t nameColour = grey ? Look::TextDimmer : Look::Text;
+             if (f.toy != nullptr && typed != nullptr)
+             {
+-                const float icon = 18, gap = 4, y = a.y + 102;
++                const float icon = 18, gap = 4, y = nameY;
+                 const std::string& typeIcon = TypeIconOf(typed, f.battleClass);
+                 const std::string name =
+-                    Fit(g_black, 14, model.FigureName(f), name_row::Room(width - 16, icon, gap, !typeIcon.empty()));
+-                const float nameWidth = Measure(g_black, 14, name).x;
++                    Fit(g_black, size, model.FigureName(f), name_row::Room(width - 16, icon, gap, !typeIcon.empty()));
++                const float nameWidth = Measure(g_black, size, name).x;
+                 const name_row::Row row = name_row::Place(cx, nameWidth, icon, gap, !typeIcon.empty());
+                 ElementIconAt(
+                     f.toy, card.Swapper() ? card.second->toy : nullptr, ImVec2(row.element + icon / 2, y), int(icon));
+-                TextCentered(g_black, 14, ImVec2(row.name + nameWidth / 2, y), nameColour, name);
++                TextCentered(g_black, size, ImVec2(row.name + nameWidth / 2, y), nameColour, name);
+                 PictureAt(typeIcon, ImVec2(row.type + icon / 2, y), int(icon), false);
+             }
+             else
+                 TextCentered(
+-                    g_black, 14, ImVec2(cx, a.y + 102), nameColour, Fit(g_black, 14, model.FigureName(f), width - 16));
+-            std::string line = Fit(g_bold, 12, model.LevelLine(f), width - 16);
++                    g_black, size, ImVec2(cx, nameY), nameColour, Fit(g_black, size, model.FigureName(f), width - 16));
++            auto copyLine=model.LevelLine(f);
++            if(auto id = giants_copy::label(f,model.figures); !id.empty())copyLine=id+"   "+copyLine;
++            std::string line = Fit(g_bold, large?17:12, copyLine, width - 16);
+             if (!line.empty())
+                 TextCentered(
+-                    g_bold, 12, ImVec2(cx, a.y + 124), model.CardBusy(f) ? Look::DangerText : Look::TextSoft, line);
++                    g_bold, large?17:12, ImVec2(cx, large?b.y-21:a.y+124), model.CardBusy(f) ? Look::DangerText : Look::TextSoft, line);
+             float right = b.x - 8;
+             if (int on = model.SeatOf(f.path); on >= 0)
+             {
+-                // P1, P2; "On" for the shared seats (their names are too long for a tag).
+-                std::string tag = model.seats[on].seat.player > 0 ? model.SeatTag(on) : L("On", "Posé");
+-                float w = Measure(g_black, 11, tag).x + 20;
+-                Pill(ImVec2(right - w / 2, a.y + 17), tag, Look::Bar, Look::Night, 11);
++                std::string tag = L("On", "Posé");
++                float w = Measure(g_black, large?15:11, tag).x + 20;
++                Pill(ImVec2(right - w / 2, a.y + 17), tag, Look::Bar, Look::Night, large?15:11);
+                 right -= w + 6;
+             }
+             else if (model.CardBusy(f))
+@@ -1762,8 +1852,8 @@
+             if (f.realCopy)
+             {
+                 const std::string tag = L("Toy", "Jouet");
+-                float w = Measure(g_black, 11, tag).x + 20;
+-                Pill(ImVec2(right - w / 2, a.y + 17), tag, Look::CardBorder, Look::Text, 11);
++                float w = Measure(g_black, large?15:11, tag).x + 20;
++                Pill(ImVec2(right - w / 2, a.y + 17), tag, Look::CardBorder, Look::Text, large?15:11);
+                 right -= w + 6;
+             }
+             if (f.favourite)
+@@ -1777,12 +1867,15 @@
+             Grid& grid = model.list;
+             grid.visibleHeight = int(max.y - min.y);
+             float width = max.x - min.x, gap = 12;
+-            float cardWidth = (width - gap * (Model::ListColumns - 1)) / Model::ListColumns,
++            const bool single=grid.rows==1 && !grid.cells.empty();
++            const int columns=single?std::max(4,int(grid.cells.size())):Model::ListColumns;
++            float cardWidth = (width - gap * (columns - 1)) / columns,
+                   cardHeight = float(grid.rowHeight - 12);
++            if(single)cardHeight=std::max(cardHeight,std::min(300.f,max.y-min.y-grid.RowY(0)-8));
+             if (!wheelList)
+             {
+                 model.gridSpans.clear();
+-                for (int c = 0; c < Model::ListColumns; c++)
++                for (int c = 0; c < columns; c++)
+                     model.gridSpans.push_back(
+                         { min.x + c * (cardWidth + gap), min.x + c * (cardWidth + gap) + cardWidth });
+             }
+@@ -1796,7 +1889,7 @@
+                 float y = min.y + grid.HeaderY(int(s)) - grid.scroll;
+                 if (section.titled && y + grid.headerHeight >= min.y - 40 && y < max.y &&
+                     section.kind != Section::Kind::Foreign)
+-                    TextMiddle(g_black, 12, min.x, y + 18, section.foreign ? Look::TextDimmer : Look::TextDim,
++                    TextMiddle(g_black, wheelList?12:16, min.x, y + 18, section.foreign ? Look::TextDimmer : Look::TextDim,
+                         Upper(model.SectionLabel(section)) + " \xC2\xB7 " + std::to_string(section.count));
+             }
+             const SeatState& seat = model.seats[wheelList ? model.wheel.seat : model.seat];
+@@ -1808,6 +1901,7 @@
+                 if (y + cardHeight < min.y || y > max.y)
+                     continue;
+                 ImVec2 a(x, y), b(x + cardWidth, y + cardHeight);
++                const ImVec2 hitA(x,std::max(y,min.y)), hitB(b.x,std::min(b.y,max.y));
+                 bool cursor = focused && int(i) == grid.cursor;
+                 const ListSection& section = grid.sections[cell.section];
+                 if (cell.kind == Cell::Kind::Fold)
+@@ -1830,9 +1924,9 @@
+                 if (cell.kind == Cell::Kind::Add)
+                 {
+                     Box(a, b, cursor ? Look::CardSelected : Look::Page, look::Colour::Border, look::Radius::Card, 1);
+-                    EmptySeatPicture(ImVec2(x + cardWidth / 2, y + 48), 58);
++                    EmptySeatPicture(ImVec2(x + cardWidth / 2, y + cardHeight*.38f), cardHeight>=190?90:58);
+                     TextCentered(
+-                        g_black, 14, ImVec2(x + cardWidth / 2, y + 102), Look::TextSoft, L("Add a figure", "Ajouter"));
++                        g_black, cardHeight>=190?19:14, ImVec2(x + cardWidth / 2, y + cardHeight-46), Look::TextSoft, L("Add a figure", "Ajouter"));
+                     if (cursor)
+                     {
+                         ringMin = a;
+@@ -1840,7 +1934,7 @@
+                         ringRadius = look::Radius::Card;
+                     }
+                     AddHit(
+-                        a, b, [&model, i] { model.FocusCell(int(i)); }, {},
++                        hitA, hitB, [&model, i] { model.ActivateCell(int(i)); }, {},
+                         [&model, i] { model.ActivateCell(int(i)); });
+                     g_hits.back().focus = [&model, i] { model.FocusCell(int(i), false); };
+                     continue;
+@@ -1854,11 +1948,12 @@
+                     ringRadius = look::Radius::Card;
+                 }
+                 AddHit(
+-                    a, b, [&model, i] { model.FocusCell(int(i)); }, [&model, i] { model.OptionsCell(int(i)); },
++                    hitA, hitB, [&model, i] { model.FocusCell(int(i)); }, [&model, i] { model.OptionsCell(int(i)); },
+                     [&model, i] { model.ActivateCell(int(i)); });
+                 g_hits.back().target = "card=" + std::to_string(i);
+                 g_hits.back().focus = [&model, i] { model.FocusCell(int(i), false); };
+-                if (!wheelList)
++                if(single)cardHeight=std::max(cardHeight,std::min(300.f,max.y-min.y-grid.RowY(0)-8));
++            if (!wheelList)
+                     g_hits.back().dragPath = f.path;
+             }
+             g_draw->PopClipRect();
+@@ -2055,7 +2150,7 @@
+         // --- Home: the seats along the top, your figures for the chosen seat below -----------------------------------
+ 
+         // The seats under the page's title, the figures' bar and grid below (the launcher's look, docs/runtime/host/toybox_ux.md).
+-        constexpr float SeatTop = look::PageTop + 46, SeatHeight = 92, SeatWidth = 260, SeatGap = 14;
++        constexpr float SeatTop = look::PageTop + 46, SeatHeight = 92, SeatWidth = 460, SeatGap = 14;
+ 
+         // A seat's pointer area: a click focuses it, a right click its options, a double click takes its figure off (as
+         // Delete; not a real toy) or, empty, chooses for it. A drop area too; a virtual figure on it can be dragged.
+@@ -2140,13 +2235,13 @@
+                 rows[r] = "+ " + rows[r];
+             float buttonWidth = 0;
+             for (const std::string& row : rows)
+-                buttonWidth = std::max(buttonWidth, std::ceil(Measure(g_black, 14, row).x) + 28);
++                buttonWidth = std::max(buttonWidth, std::ceil(Measure(g_black, 16, row).x) + 28);
+             std::vector<bool> playerSeat;
+             float widest = 0;
+             for (size_t i = 0; i < model.seats.size(); i++)
+             {
+                 playerSeat.push_back(model.seats[i].seat.player != 0);
+-                widest = std::max(widest, Measure(g_black, 12, Upper(model.SeatLabel(int(i)))).x);
++                widest = std::max(widest, Measure(g_black, 15, Upper(model.SeatLabel(int(i)))).x);
+             }
+             // The text starts after the picture (46 px under 200 px of seat, else 58) and its margins.
+             auto textRoom = [](float width) { return width - (width < 200 ? 46 : 58) - 36; };
+@@ -2189,8 +2284,8 @@
+                     }
+                 }
+                 else
+-                    Box(a, b, lit ? Look::CardSelected : Look::Surface, lit ? look::Colour::Border : Look::CardBorder,
+-                        look::Radius::Card, 1);
++                    Box(a, b, lit ? Look::CardSelected : Look::Surface, lit ? Ice : Look::CardBorder,
++                        look::Radius::Card, lit?3:1);
+                 const int pictureSize = seatWidth < 200 ? 46 : 58;
+                 ImVec2 picture(a.x + 14 + pictureSize / 2.0f, y + SeatHeight / 2);
+                 std::string label = Upper(model.SeatLabel(int(i)));
+@@ -2245,8 +2340,8 @@
+                         line = L("Your Imaginator", "Votre Imaginator");
+                     if (s.waiting)
+                     {
+-                        line = s.late ? L("not taken yet: X to undo", "pas encore pris : X pour annuler")
+-                                      : L("waiting for the game...", "en attente du jeu...");
++                        line = s.late ? L("Pending · X to undo", "pas encore pris : X pour annuler")
++                                      : L("Resume to load", "Reprendre le jeu");
+                         lineColor = Look::Waiting;
+                     }
+                 }
+@@ -2260,21 +2355,6 @@
+                     EmptySeatPicture(picture, pictureSize);
+                     name = model.realPortal ? L("None", "Aucun") : L("Empty", "Vide");
+                 }
+-                if (s.seat.player >= 2 && s.seat.player <= 4 && s.seat.id[0] == 'p' && !s.physical &&
+-                    (f == nullptr || !s.waiting) && !GamepadConnected(s.seat.player - 1) && !netplay::Online())
+-                {
+-                    static const char* const Needs[][2] = { { "needs a 2nd controller", "il faut une 2e manette" },
+-                        { "needs a 3rd controller", "il faut une 3e manette" },
+-                        { "needs a 4th controller", "il faut une 4e manette" } };
+-                    const auto& needs = Needs[s.seat.player - 2];
+-                    line = seatWidth < 200 ? L("No controller", "Pas de manette") : L(needs[0], needs[1]);
+-                    lineColor = Look::TextDimmer;
+-                }
+-                if (!model.SeatWritable(int(i)))
+-                {
+-                    label += L(" · LOCKED", " · VERROUILLÉ");
+-                    line = L("Other player's seat", "Place de l'autre joueur");
+-                }
+                 // A LightCore toy lights up with the portal's light, where the game drives it.
+                 bool lightCore =
+                     s.physical
+@@ -2284,18 +2364,31 @@
+                         : f != nullptr && f->Kind() == VariantKind::LightCore;
+                 if (lightCore && model.lightRgb != 0)
+                     RoundRect(ImVec2(a.x + 10, y + 10), ImVec2(a.x + 20, y + 20), model.lightRgb, 5);
+-                float tx = picture.x + pictureSize / 2.0f + 12, tw = b.x - tx - 10;
+-                const float nameSize = seatWidth < 200 ? 15 : 16;
+-                float top = y + SeatHeight / 2 - (line.empty() ? 20 : 29);
+-                Text(g_black, 12, ImVec2(tx, top), lit ? Look::GoldText : Look::TextDim, Fit(g_black, 12, label, tw));
+-                Text(empty ? g_bold : g_black, nameSize, ImVec2(tx, top + 18), empty ? Look::TextSoft : Look::Text,
++                const bool editable = !model.realPortal && !s.physical && model.SeatWritable(int(i));
++                const float tx = picture.x + pictureSize / 2.0f + 12, tw = b.x - tx - (editable ? 108 : 10);
++                const float nameSize = seatWidth < 200 ? 16 : 19;
++                float top = y + SeatHeight / 2 - (line.empty() ? 22 : 32);
++                Text(g_black, 15, ImVec2(tx, top), lit ? Look::GoldText : Look::TextDim, Fit(g_black, 15, label, tw));
++                Text(empty ? g_bold : g_black, nameSize, ImVec2(tx, top + 20), empty ? Look::TextSoft : Look::Text,
+                     Fit(g_black, nameSize, name, tw));
+                 if (!line.empty())
+-                    Text(g_bold, 13, ImVec2(tx, top + 40), lineColor == Look::TextDim ? Look::TextSoft : lineColor,
+-                        Fit(g_bold, 13, line, tw));
++                    Text(g_bold, 16, ImVec2(tx, top + 44), lineColor == Look::TextDim ? Look::TextSoft : lineColor,
++                        Fit(g_bold, 16, line, tw));
+                 if (focused)
+                     FocusRing(a, b, look::Radius::Card);
+-                SeatHits(model, int(i), a, b, picture, float(pictureSize));
++                ImVec2 bodyEnd(b.x - (editable ? 100 : 0), b.y);
++                SeatHits(model, int(i), a, bodyEnd, picture, float(pictureSize));
++                if (editable)
++                {
++                    const bool clear = !s.path.empty();
++                    PlainButton({ b.x - 98, y + 20 }, { b.x - 10, b.y - 20 },
++                        clear ? L("Clear", "Retirer") : L("Add", "Ajouter"), 18, focused);
++                    AddHit({ b.x - 100, y }, b, [&model, i, clear] {
++                        model.FocusColumnRow(int(i));
++                        if (clear == !model.seats[i].path.empty())
++                            model.Run(Command::Accept);
++                    });
++                }
+             }
+             float h = (SeatHeight - 8) / 2;
+             for (size_t r = 0; r < rows.size(); r++)
+@@ -2305,7 +2398,7 @@
+                 ImVec2 a(Right - buttonWidth, y), b(Right, y + h);
+                 model.seatSpans.push_back({ a.x, b.x });
+                 bool focused = rowFocused && model.column == row;
+-                PlainButton(a, b, rows[r], 14, focused);
++                PlainButton(a, b, rows[r], 16, focused);
+                 AddHit(a, b, [&model, row] {
+                     model.FocusColumnRow(row);
+                     model.Run(Command::Accept);
+@@ -2381,13 +2474,14 @@
+ 
+         void DrawHome(Model& model)
+         {
++            GiantsSky();
+             DrawRail(model);
+             const std::string back = model.fromMenu ? L("Back", "Retour") : L("Close", "Fermer");
+             // The portal: the page's title and what to do, the seats below.
+-            float titleWidth = Title(L("On the portal", "Sur le portail"), ImVec2(look::PageLeft, look::PageTop), 26);
+-            TextMiddle(g_bold, 14, look::PageLeft + titleWidth + 14, look::PageTop + 17, Look::TextDim,
++            float titleWidth = Title(L("Toy Box", "Figurines"), ImVec2(look::PageLeft, look::PageTop), 32);
++            TextMiddle(g_bold, 18, look::PageLeft + titleWidth + 14, look::PageTop + 17, Look::TextDim,
+                 model.realPortal ? L("Change the toys on your portal", "Changez les jouets sur votre portail")
+-                                 : L("Choose a place, then a figure", "Choisissez une place, puis une figurine"));
++                                 : L("Choose a slot, then select a figure below", "Choisissez une place, puis une figurine"));
+             ImVec2 min(look::PageLeft, DrawSeats(model) + 20), max(look::PageRight, look::FooterTop() - 8);
+             if (!model.OwnsAnything())
+             {
+@@ -2405,12 +2499,44 @@
+                                        ? std::string(L("YOUR FIGURES", "VOS FIGURINES"))
+                                        : std::string(L("FOR ", "POUR ")) + Upper(model.SeatLabel(model.seat));
+             choosing += " \xC2\xB7 " + Upper(FigureCount(model.shownCount, French()));
+-            TextMiddle(g_black, 12, min.x, min.y + 20, Look::TextDim, choosing);
++            TextMiddle(g_black, 18, min.x, min.y + 20, Ice, Fit(g_black,18,choosing,440));
+             float listTop = DrawShelfBar(model, min, max);
+             if (!model.filtersOpen)
+                 ShelfDrop(ImVec2(min.x, listTop), max);
+-            DrawList(model, ImVec2(min.x, listTop), max,
++            Grid& shelf=model.list;
++            const bool actions=!model.filtersOpen && !shelf.cells.empty() && max.y-listTop>=275;
++            ImVec2 shelfEnd(max.x,max.y-(actions?78:0));
++            DrawList(model, ImVec2(min.x, listTop), shelfEnd,
+                 model.homeRow == Model::Row::Grid && model.screen == Screen::Home && !model.filtersOpen, false);
++            if(actions){
++                const int pick=shelf.cursor;
++                const Cell& selected=shelf.cells[pick];
++                const bool figure=selected.kind==Cell::Kind::Figure;
++                const Figure* f=figure?&model.figures[selected.figure]:nullptr;
++                const float y=max.y-68;
++                Box({min.x,y},max,Midnight,Look::CardBorder,14,1);
++                std::string title=f?model.FigureName(*f):selected.kind==Cell::Kind::Add?
++                    L("Add a figure","Ajouter"):model.SectionLabel(shelf.sections[selected.section]);
++                TextMiddle(g_black,23,min.x+18,y+21,Look::Text,Fit(g_black,23,title,405));
++                std::string sub=f?model.LevelLine(*f):model.SeatLabel(model.seat);
++                if(f && f->state==figures::AreaState::Valid && model.seats[model.seat].seat.player)
++                    sub+="  ·  "+std::to_string(f->stats.gold)+L(" gold"," or");
++                TextMiddle(g_bold,17,min.x+18,y+47,Ice,Fit(g_bold,17,sub,405));
++                if(f){
++                    ImVec2 a(max.x-514,y+8),b(max.x-358,max.y-8);
++                    PlainButton(a,b,L("Details","Détails"),19,false);
++                    AddHit(a,b,[&model,pick]{model.OptionsCell(pick);});
++                }
++                const bool same=f && model.SeatOf(f->path)==model.seat;
++                std::string action=!f?L("Open","Ouvrir"):model.realPortal?L("Portal info","Portail"):
++                    same?L("Reload figure","Recharger"):
++                    std::string(model.seats[model.seat].path.empty() ? L("Add  ·  ","Placer en ") : L("Swap  ·  ","Changer en ")) +
++                        model.SeatLabel(model.seat);
++                ImVec2 a(max.x-346,y+8),b(max.x-8,max.y-8);
++                RoundRect(a,b,Sun,11);
++                TextCentered(g_black,20,{max.x-177,y+34},Midnight,Fit(g_black,20,action,318));
++                AddHit(a,b,[&model,pick]{model.ActivateCell(pick);});
++            }
+             if (model.shownCount == 0 && model.FiltersActive())
+             {
+                 Text(g_black, 20, ImVec2(min.x, listTop + 24), Look::Text,
+@@ -2431,7 +2557,7 @@
+             {
+                 hints.push_back({ 'A', L("Create starter pack", "Créer le pack de démarrage") });
+                 if (model.seats.size() > 1)
+-                    hints.push_back({ 'L', L("Place", "Place") });
++                    hints.push_back({ 'L', L("Slot", "Place") });
+                 hints.push_back({ 'B', back });
+             }
+             else if (model.homeRow == Model::Row::Bar)
+@@ -2439,7 +2565,7 @@
+                 hints.push_back({ 'A',
+                     model.barColumn == 0 ? L("Search", "Rechercher") : L("Sort and filter", "Trier et filtrer") });
+                 if (model.seats.size() > 1)
+-                    hints.push_back({ 'L', L("Place", "Place") });
++                    hints.push_back({ 'L', L("Slot", "Place") });
+                 hints.push_back({ 'B', model.search.empty() ? back : L("Clear", "Effacer") });
+             }
+             else if (model.homeRow == Model::Row::Grid)
+@@ -2457,12 +2583,14 @@
+                     hints.push_back({ 'X', L("Details", "Détails") });
+                 hints.push_back({ 'Y', L("Search", "Rechercher") });
+                 if (model.seats.size() > 1)
+-                    hints.push_back({ 'L', L("Place", "Place") });
++                    hints.push_back({ 'L', L("Slot", "Place") });
+                 hints.push_back({ 'B', back });
+             }
+             else if (model.column < int(model.seats.size()))
+             {
+-                hints.push_back({ 'A', L("Choose", "Choisir") });
++                const auto& slot = model.seats[model.column];
++                const bool clear = model.SeatWritable(model.column) && !model.realPortal && !slot.physical && !slot.path.empty();
++                hints.push_back({ 'A', clear ? L("Clear slot", "Retirer") : L("Choose", "Choisir") });
+                 if (model.OpenSeat(model.column))
+                     hints.push_back({ 'X', L("Add a figure", "Ajouter une figurine") });
+                 else if (!model.seats[model.column].path.empty())
+@@ -2703,9 +2831,10 @@
+             ImVec2 min(32, 88), max(520, 664);
+             Panel(min, max);
+             float cx = (min.x + max.x) / 2, y = min.y + 24;
+-            HeroPortrait(model, f, ImVec2(cx, y + 74), 148);
++            if(model.figureDetails)HeroPortrait(model,f,{cx,y+31},74);
++            else FigurePreview(model,f,{cx,y+74});
+             const collection::Card card = model.CardFor(f);
+-            y += 170;
++            y += model.figureDetails?78:170;
+             const std::string name = model.FigureName(f);
+             NameRow(model, f, cx, y + 16, 30, max.x - min.x - 40);
+             y += 36;
+@@ -2765,6 +2894,20 @@
+                         RoundRect(ImVec2(x, y), ImVec2(x + std::max(w * t, 10.0f), y + 10), Look::Bar, 5);
+                     y += 24;
+                 }
++            }
++            if (progress && f.state == figures::AreaState::Valid && y < 477)
++            {
++                const auto hat = figures::HatFor(f.stats,model.game);
++                const auto fact = [&](const char* key,const std::string& value) {
++                    TextMiddle(g_bold,19,x,y+14,Look::TextDim,key);
++                    auto v=Fit(g_black,20,value,w-145);
++                    TextMiddle(g_black,20,x+w-Measure(g_black,20,v).x,y+14,Look::Text,v);
++                    y+=31;
++                };
++                fact("Hat",hat ? Catalogue::Get().HatName(hat) : "None");
++                fact("Upgrades",std::to_string(realcopy::UpgradeCount(f.stats)));
++                fact("Heroic challenges",std::to_string(stats_rows::HeroicCount(f.stats.heroicChallenges)));
++                y+=5;
+             }
+             std::vector<std::string> facts;
+             if (card.Swapper())
+@@ -2855,7 +2998,7 @@
+         {
+             const Figure& f = model.figures[model.figure];
+             Header(
+-                L("TOY BOX", "TOY BOX"), std::string(L("My Skylanders › ", "Mes Skylanders › ")) + model.FigureName(f));
++                L("FIGURE DETAILS","FIGURINE"), model.FigureName(f));
+             Hints(1248, 44, { { 'L', L("previous / next figure", "figurine précédente / suivante") } });
+             DrawFigureInfo(model, f);
+             ImVec2 min(540, 88), max(1248, 664);
+@@ -2878,7 +3021,8 @@
+                 bool focused = model.figureAction == int(i) && model.screen == Screen::Figure;
+                 bool danger = label == L("Delete", "Supprimer") || label == L("Reset to new", "Remettre à neuf");
+                 FocusBox(a, b, focused, 12, Look::Raised);
+-                TextMiddle(g_black, 16, a.x + 18, (a.y + b.y) / 2, danger ? Look::DangerText : Look::Text, label);
++                const float hintRoom=hint.empty()?0.f:std::min(300.f,Measure(g_bold,15,hint).x+12);
++                TextMiddle(g_black,20,a.x+20,(a.y+b.y)/2,danger?Look::DangerText:focused?Sun:Look::Text,Fit(g_black,20,label,b.x-a.x-70-hintRoom));
+                 // More opens a list (a chevron to the right), Details unfolds lines (down, up once open).
+                 int fold = label == L("Details", "Détails")                        ? 1
+                            : label == L("Hide the details", "Masquer les détails") ? -1
+@@ -2892,7 +3036,7 @@
+                 }
+                 if (!hint.empty())
+                     TextMiddle(
+-                        g_bold, 13, right - Measure(g_bold, 13, hint).x, (a.y + b.y) / 2, Look::TextDimmer, hint);
++                        g_bold,15,right-Measure(g_bold,15,Fit(g_bold,15,hint,288)).x,(a.y+b.y)/2,Ice,Fit(g_bold,15,hint,288));
+                 int index = int(i);
+                 AddHit(
+                     a, b,
+@@ -3129,10 +3273,10 @@
+             Fill(ImVec2(0, 0), ImVec2(CanvasWidth, CanvasHeight()), Look::Night, 0.55f);
+             ImVec2 min(380, 120), max(900, 620);
+             Panel(min, max);
+-            Title(L("PIN TO THE WHEEL", "ÉPINGLER SUR LA ROUE"), ImVec2(min.x + 24, min.y + 18), 26);
++            Title(L("QUICK SWAP", "ÉPINGLER SUR LA ROUE"), ImVec2(min.x + 24, min.y + 18), 26);
+             int playerSeat =
+                 model.seats[model.seat].seat.player > 0 && model.seats[model.seat].seat.id[0] == 'p' ? model.seat : 0;
+-            Text(g_bold, 14, ImVec2(min.x + 24, min.y + 60), Look::TextDim,
++            Text(g_bold, 17, ImVec2(min.x + 24, min.y + 60), Look::TextDim,
+                 std::string(L("Pick a place for the wheel of ", "Choisissez une place sur la roue du ")) +
+                     model.SeatLabel(playerSeat) + ":");
+             std::vector<WheelPlace> places = GetWheel(model.game, model.seats[playerSeat].seat.id);
+@@ -3162,7 +3306,9 @@
+                     model.Run(Command::Accept);
+                 });
+             }
+-            FigurePortrait(model.figures[model.figure], center, 90);
++            const auto& pinned=model.figures[model.figure];
++            HeroPortrait(model,pinned,{center.x,center.y-16},117);
++            TextCentered(g_black,18,{center.x,center.y+67},Sun,Fit(g_black,18,model.FigureName(pinned),177));
+             Footer({ { 'A', L("Pin here", "Épingler ici") }, { 'B', L("Back", "Retour") } });
+         }
+ 
+@@ -3357,7 +3503,7 @@
+         // An upgrade in an Edit list, as the launcher's: a box ticked once bought, the name, its price at the right, the
+         // description under it; a greyed one (the path not chosen) still toggles.
+         void UpgradeBox(ImVec2 a, ImVec2 b, bool focused, bool bought, bool greyed, const std::string& name, int gold,
+-            const std::string& description)
++            const std::string& description, const std::string& icon={})
+         {
+             if (focused)
+                 FocusBox(a, b, true, 10, Look::Raised);
+@@ -3374,6 +3520,7 @@
+             const float priceW = price.empty() ? 0 : Measure(g_bold, 13, price).x;
+             if (!price.empty())
+                 TextMiddle(g_bold, 13, b.x - 12 - priceW, nameY, bought ? Look::GoldText : Look::TextDim, price);
++            if(!icon.empty() && PictureAt(icon,{a.x+57,nameY},30,false))a.x+=36;
+             TextMiddle(g_black, 15, a.x + 44, nameY,
+                 greyed   ? Look::TextDimmer
+                 : bought ? Look::Text
+@@ -3476,7 +3623,7 @@
+                 constexpr float Left = 32, Width = 300, Center = Left + Width / 2;
+                 Panel(ImVec2(Left, Top), ImVec2(Left + Width, Top + Height));
+                 float y = Top + 24;
+-                HeroPortrait(model, f, ImVec2(Center, y + 74), 148);
++                FigurePreview(model,f,{Center,y+74});
+                 y += 176;
+                 std::string name = cs.crystal.name.empty() ? model.FigureName(f) : cs.crystal.name;
+                 TextCentered(g_display, 24, ImVec2(Center, y + 12), 0xFFFFFF, Fit(g_display, 24, name, Width - 32));
+@@ -3707,7 +3854,7 @@
+             const creation_rows::Row focused = all[size_t(std::clamp(cs.row, 0, int(all.size()) - 1))].row;
+             using creation_rows::Row;
+             TextMiddle(g_bold, 14, 32, 658, Look::TextSoft,
+-                cs.dirty               ? L("Changed: B or Save to keep it", "Modifiée : B ou Enregistrer pour garder")
++                cs.dirty               ? L("Unsaved changes   ·   Save to keep or Cancel to discard", "Modifiée : B ou Enregistrer pour garder")
+                 : !cs.made             ? L("Blank: make its creation in Advanced, Save writes it",
+                                              "Vierge : faites sa création dans Avancé, Enregistrer l'écrit")
+                 : focused == Row::Tab  ? L("A or left / right: the other tab", "A ou gauche / droite : l'autre onglet")
+@@ -3725,16 +3872,17 @@
+             using stats_rows::Row;
+             StatsState& st = model.stats;
+             const Figure& f = model.figures[st.figure];
+-            Header(L("EDIT", "MODIFIER"), model.FigureName(f));
++            Header(L("EDIT FIGURE","MODIFIER"), model.FigureName(f));
+             std::string file = std::string(L("File: ", "Fichier : ")) + f.file;
+-            TextMiddle(g_bold, 14, 1248 - Measure(g_bold, 14, file).x, 42, Look::TextDim, Fit(g_bold, 14, file, 420));
++            file=Fit(g_bold,16,file,415);
++            TextMiddle(g_bold,16,1248-Measure(g_bold,16,file).x,42,Look::TextDim,file);
+             constexpr float Top = 88, Height = 530;
+             {
+                 // The sheet's top: the picture, the name between its icons, the badges, where it is.
+                 constexpr float Left = 32, Width = 300, Center = Left + Width / 2;
+                 Panel(ImVec2(Left, Top), ImVec2(Left + Width, Top + Height));
+                 float y = Top + 24;
+-                HeroPortrait(model, f, ImVec2(Center, y + 74), 148);
++                FigurePreview(model,f,{Center,y+74});
+                 y += 176;
+                 NameRow(model, f, Center, y + 14, 28, Width - 32);
+                 y += 36;
+@@ -3897,7 +4045,9 @@
+                         const bool bought = collection::UpgradeBought(table, bits, u),
+                                    greyed = collection::UpgradeGreyed(table, bits, u);
+                         UpgradeBox(a, b, focused, bought, greyed, StatLabel(model, item), u.price,
+-                            collection::UpgradeLine(u.description, language));
++                            collection::UpgradeLine(u.description, language), CachedIcon("upgrade:"+u.icon,[&]{
++                                return collection::UpgradeIconPath("giants",u.icon);
++                            }));
+                         hit();
+                         continue;
+                     }
+@@ -3924,9 +4074,9 @@
+                     }
+                     float right = b.x - (arrows ? 52 : 16);
+                     const std::string label = StatLabel(model, item);
+-                    const float labelX = a.x + 16,
+-                                labelW = std::min(Measure(g_bold, 15, label).x, (right - labelX) / 2);
+-                    TextMiddle(g_bold, 15, labelX, cy, Look::TextSoft, Fit(g_bold, 15, label, labelW + 1));
++                    const float labelX = a.x + 19,
++                                labelW = std::min(Measure(g_bold, 17, label).x, (right - labelX) / 2);
++                    TextMiddle(g_bold,17,labelX,cy,focused?Sun:Look::TextSoft,Fit(g_bold,17,label,labelW+1));
+                     // A trap's villain: its picture left of its name.
+                     std::string picture;
+                     if (item.row == Row::Villain)
+@@ -3960,16 +4110,16 @@
+             PlainButton(cancelMin, cancelMax, L("Cancel", "Annuler"), 16, st.row == cancel);
+             GoldButton(saveMin, saveMax, L("Save", "Enregistrer"), 16, st.row == save);
+             AddHit(cancelMin, cancelMax, [&model, cancel] {
++                if(model.stats.row!=cancel)model.FocusStatsRow(cancel);
+                 model.FocusStatsRow(cancel);
+-                model.FocusStatsRow(cancel);
+             });
+             AddHit(saveMin, saveMax, [&model, save] {
++                if(model.stats.row!=save)model.FocusStatsRow(save);
+                 model.FocusStatsRow(save);
+-                model.FocusStatsRow(save);
+             });
+             const Row focused = rows[size_t(std::clamp(st.row, 0, int(rows.size()) - 1))].row;
+             TextMiddle(g_bold, 14, 32, 658, Look::TextSoft,
+-                st.Changed() ? L("Changed: B or Save to keep it", "Modifiée : B ou Enregistrer pour garder")
++                st.Changed() ? L("Unsaved changes   ·   Save to keep or Cancel to discard", "Modifiée : B ou Enregistrer pour garder")
+                 : stats_rows::Typed(focused)
+                     ? L("A or the digit keys: type it · Left / right: change, hold to go faster",
+                           "A ou les chiffres : saisir · Gauche / droite : changer, maintenir pour aller plus vite")
+@@ -3996,12 +4146,13 @@
+             const bool villains = st.picking == StatsState::Picking::Villain;
+             Header(
+                 villains ? L("VILLAIN", "MÉCHANT") : L("HAT", "CHAPEAU"), model.FigureName(model.figures[st.figure]));
+-            constexpr float Left = 32, Top = 88, Width = 1216, Height = 556, Gap = 12, CellH = 112;
++            constexpr float Left = 32, Top = 88, Width = 1216, Height = 570, Gap = 12, CellH = 96;
+             constexpr int Columns = Model::PickColumns;
+             const float cellW = (Width - 40 - Gap * (Columns - 1)) / Columns;
+             Panel(ImVec2(Left, Top), ImVec2(Left + Width, Top + Height));
+             const int count = int(items.size()), shown = int((Height - 40 + Gap) / (CellH + Gap));
+             const int row = st.pick / Columns, rowCount = (count + Columns - 1) / Columns;
++            TextMiddle(g_black,20,1090,39,Ice,std::to_string(st.pick+1)+" / "+std::to_string(count));
+             if (row < st.pickTop)
+                 st.pickTop = row;
+             if (row >= st.pickTop + shown)
+@@ -4018,9 +4169,21 @@
+                 FocusBox(a, b, st.pick == i, 12, item.id == current ? Look::CardSelected : Look::Raised);
+                 if (item.id == current && st.pick != i)
+                     FocusRing(a, b, 12, Look::Gold);
+-                PictureAt(item.picture, ImVec2((a.x + b.x) / 2, a.y + 44), 64, villains);
+-                TextCentered(
+-                    g_bold, 13, ImVec2((a.x + b.x) / 2, b.y - 18), Look::Text, Fit(g_bold, 13, item.name, cellW - 16));
++                const bool selected=st.pick==i;
++                const float cx=(a.x+b.x)/2;
++                std::string icon=!villains&&item.id?GiantsAsset(("hat-models/"+std::to_string(item.id)+".png").c_str()):item.picture;
++                if(PictureAt(icon,{cx,a.y+31},52,villains)){
++                    TextCentered(g_black,16,{cx,b.y-19},selected?Sun:Look::Text,Fit(g_black,16,item.name,cellW-16));
++                }else{
++                    const std::string mark=item.id==current?L("EQUIPPED","ÉQUIPÉ"):"#"+std::to_string(item.id);
++                    TextCentered(g_black,15,{cx,a.y+21},item.id==current?Sun:Ice,mark);
++                    const auto lines=Wrap(g_black,18,item.name,cellW-22,2);
++                    float y=a.y+(lines.size()>1?49:59);
++                    for(auto& text:lines){
++                        TextCentered(g_black,18,{cx,y},selected?Sun:Look::Text,Fit(g_black,18,text,cellW-22));
++                        y+=21;
++                    }
++                }
+                 AddHit(
+                     a, b, [&model, i] { model.FocusPick(i); }, {},
+                     [&model, i] {
+@@ -4036,170 +4199,148 @@
+ 
+         void DrawAdd(Model& model)
+         {
+-            char subtitle[128];
+-            if (model.addFits)
+-                snprintf(subtitle, sizeof(subtitle), L("for %s · %d", "pour %s · %d"),
+-                    model.SeatLabel(model.addSeat).c_str(), int(model.addToys.size()));
+-            else
+-                snprintf(subtitle, sizeof(subtitle), L("toys %s reads · %d", "jouets que %s lit · %d"),
+-                    model.GameName().c_str(), int(model.addToys.size()));
+-            Header(L("ADD A FIGURE", "AJOUTER UNE FIGURINE"), subtitle);
+-            Hints(1248, 44, { { 'B', L("Back", "Retour") } });
++            Grid& grid=model.add;
++            const int total=int(model.addToys.size());
++            std::string target=model.addFits ? model.SeatLabel(model.addSeat) : L("Giants","Giants");
++            Header(L("ADD A FIGURE","AJOUTER UNE FIGURINE"),target+"   ·   "+FigureCount(total,French()));
+             AddBackdropHit(model);
+-            Grid& grid = model.add;
+-            ImVec2 min(32, 88), max(824, 664);
+-            float strip = SectionStrip(model, grid, min, max.x - min.x);
+-            ImVec2 listMin(min.x, min.y + std::max(strip, 26.0f) + 14);
+-            grid.visibleHeight = int(max.y - listMin.y);
+-            float gap = 10, cardWidth = (max.x - min.x - gap * (Model::AddColumns - 1)) / Model::AddColumns,
+-                  cardHeight = float(grid.rowHeight - 8);
+-            ImVec2 ringMin, ringMax;
+-            bool ring = false;
+-            g_draw->PushClipRect(ImVec2(listMin.x - 8, listMin.y), ImVec2(max.x + 8, max.y), true);
+-            for (const ListSection& section : grid.sections)
+-            {
+-                float y = listMin.y + grid.RowY(section.firstRow) - grid.headerHeight - grid.scroll;
+-                if (y > listMin.y - 40 && y < max.y)
+-                    TextMiddle(g_black, 17, listMin.x, y + 18, Look::Gold, StripLabel(model, grid, section));
++            Hints(1248,44,{{'B',L("Back","Retour")}});
++            if(grid.cells.empty()){
++                TextCentered(g_black,24,{640,360},Look::Text,L("No compatible figures","Aucune figurine compatible"));
++                return;
+             }
+-            for (size_t i = 0; i < grid.cells.size(); i++)
+-            {
+-                const Cell& cell = grid.cells[i];
+-                float x = listMin.x + cell.column * (cardWidth + gap),
+-                      y = listMin.y + grid.RowY(cell.row) - grid.scroll;
+-                if (y + cardHeight < listMin.y || y > max.y)
+-                    continue;
+-                bool cursor = int(i) == grid.cursor;
+-                if (cell.kind == Cell::Kind::Fold)
+-                {
+-                    // Show all figures: a whole row, like the shelf's "Not for this game" line.
+-                    ImVec2 a(listMin.x, y), b(max.x, y + 48);
+-                    Box(a, b, cursor ? Look::CardSelected : Look::Chip, Look::CardBorder, 14, 1);
+-                    TextMiddle(g_black, 15, a.x + 16, (a.y + b.y) / 2, Look::TextDim,
+-                        L("Show all figures", "Voir toutes les figurines"));
+-                    if (cursor)
+-                    {
+-                        ring = true;
+-                        ringMin = a;
+-                        ringMax = b;
++            // The game owns the catalog, cursor, variants and creation flow.
++            // Use the same row measurements for drawing, touch and pad scrolling.
++            constexpr float top=88, end=662, left=256, right=880;
++            if(grid.rowHeight!=165 || grid.visibleHeight!=int(end-top)){
++                grid.rowHeight=165;
++                grid.headerHeight=38;
++                grid.visibleHeight=int(end-top);
++                grid.Fix();
++            }
++            const Cell& current=grid.cells[grid.cursor];
++            Panel({24,top},{239,end});
++            const float step=std::min(50.f,(end-top-22)/std::max(1,int(grid.sections.size())));
++            for(int i=0;i<int(grid.sections.size());++i){
++                const auto& section=grid.sections[i];
++                const bool active=current.section==i;
++                float y=top+12+i*step;
++                ImVec2 a(34,y),b(229,y+step-5);
++                RoundRect(a,b,active?Sun:0x12365A,10);
++                float tx=46;
++                if(section.firstRow>=0){
++                    for(auto& cell:grid.cells){
++                        if(cell.section!=i || cell.kind!=Cell::Kind::Figure)continue;
++                        const auto* member=model.addToys[cell.figure];
++                        ElementIconAt(member,nullptr,{55,(a.y+b.y)/2},25);
++                        tx=76;
++                        break;
+                     }
+-                    AddCardHit(model, int(i), a, b);
+-                    continue;
+                 }
+-                const Toy* toy = model.addToys[cell.figure];
+-                ImVec2 a(x, y), b(x + cardWidth, y + cardHeight);
+-                // The toy whose versions show stays lit while the focus is in them. The shelf card's corners in a row:
+-                // the element and type icons in a column on the left, the versions' count on the right.
+-                Box(a, b, cursor ? Look::CardSelected : Look::Raised, Look::CardBorder, 14, 1);
+-                const Toy* bottom =
+-                    toy->category == Category::SwapTop ? Catalogue::Get().Find(toy->type - 1000) : nullptr;
+-                CornerIcons(toy, bottom != nullptr ? bottom : toy, bottom, ImVec2(x + 16, y + 17), cardHeight - 34, 20);
+-                if (!SwapperStackOfToy(toy, 0, ImVec2(x + 60, y + cardHeight / 2), 52))
+-                    Portrait(toy, toy->edition, ImVec2(x + 60, y + cardHeight / 2), 48);
+-                const size_t versionCount = Catalogue::Get().VersionsFor(model.game, *toy).size();
+-                Text(g_black, 14, ImVec2(x + 92, y + 12), Look::Text,
+-                    Fit(g_black, 14, Model::AddName(*toy), cardWidth - 100));
+-                int owned = 0;
+-                for (const Figure& f : model.figures)
+-                    owned += f.type == toy->type ? 1 : 0;
+-                std::string line = owned == 0   ? L("not owned", "pas à vous")
+-                                   : owned == 1 ? L("owned", "à vous")
+-                                                : std::string(L("owned ×", "à vous ×")) + std::to_string(owned);
+-                // The type as on the shelf's level line ("Trap Master · owned ×2").
+-                if (std::string title = collection::CategoryTitle(toy->category, French()); !title.empty())
+-                {
+-                    line.insert(0, " · ");
+-                    line.insert(0, title);
+-                }
+-                Text(g_bold, 12, ImVec2(x + 92, y + 34), owned > 0 ? Look::Bar : Look::TextDimmer,
+-                    Fit(g_bold, 12, line, cardWidth - 100 - (versionCount == 0 ? 0 : 44)));
+-                // It has versions this game tells apart: a small badge with their count, on the second line so that the
+-                // name keeps the card's width.
+-                if (versionCount != 0)
+-                    Pill(ImVec2(b.x - 28, y + 41), "+" + std::to_string(versionCount), Look::Gold, Look::GoldInk, 12);
+-                if (cursor && !model.addVersions)
+-                {
+-                    ring = true;
+-                    ringMin = a;
+-                    ringMax = b;
+-                }
+-                AddCardHit(model, int(i), a, b);
++                auto label=StripLabel(model,grid,section);
++                float size=Measure(g_black,18,label).x>b.x-tx-6?15:18;
++                TextMiddle(g_black,size,tx,(a.y+b.y)/2,active?Midnight:Look::Text,Fit(g_black,size,label,b.x-tx-6));
++                AddHit(a,b,[&model,i]{model.addVersions=false;PickSection(model,model.add,i);model.Touch();});
+             }
++            g_draw->PushClipRect({left-4,top},{right+4,end},true);
++            for(const auto& section:grid.sections){
++                float y=top+grid.RowY(section.firstRow)-grid.headerHeight-grid.scroll;
++                if(y+38<=top||y>=end)continue;
++                TextMiddle(g_black,20,left+1,y+17,Ice,Upper(StripLabel(model,grid,section)));
++            }
++            constexpr float pitch=(right-left+10)/Model::AddColumns;
++            for(int i=0;i<int(grid.cells.size());++i){
++                const auto& cell=grid.cells[i];
++                float x=left+cell.column*pitch,y=top+grid.RowY(cell.row)-grid.scroll;
++                if(y+155<=top || y>=end)continue;
++                const bool selected=i==grid.cursor;
++                const bool fold=cell.kind==Cell::Kind::Fold;
++                ImVec2 a(x,y),b(fold?right:x+pitch-10,y+(fold?54:155));
++                if(b.y<=top || y>=end-4)continue;
++                Box(a,b,selected?0x1B5078:0x091F3E,selected?Sun:0x32618B,15,selected?3:1);
++                if(fold)
++                    TextCentered(g_black,20,{(x+b.x)/2,y+27},Look::Text,L("Show all figures","Tout afficher"));
++                else{
++                    const Toy* toy=model.addToys[cell.figure];
++                    const float cx=(x+b.x)/2;
++                    Portrait(toy,toy->edition,{cx,y+52},86);
++                    int owned=0;
++                    for(auto& f:model.figures)if(f.type==toy->type)++owned;
++                    if(owned)Pill({b.x-23,y+18},"×"+std::to_string(owned),Look::Bar,Midnight,14);
++                    const auto name=Model::AddName(*toy);
++                    auto lines=Wrap(g_black,17,name,pitch-20,2);
++                    float cy=y+(lines.size()>1?114:124);
++                    for(auto& line:lines){
++                        TextCentered(g_black,17,{cx,cy},selected?Sun:Look::Text,Fit(g_black,17,line,pitch-19));
++                        cy+=20;
++                    }
++                }
++                AddCardHit(model,i,{a.x,std::max(top,a.y)},{b.x,std::min(end,b.y)});
++            }
+             g_draw->PopClipRect();
+-            if (ring)
+-                FocusRing(ringMin, ringMax, 14);
+-
+-            // Versions.
+-            ImVec2 pmin(844, 88), pmax(1248, 664);
+-            Panel(pmin, pmax);
+-            AddVersionsPanelHit(pmin, pmax);
+-            if (!grid.cells.empty() && grid.cells[grid.cursor].kind == Cell::Kind::Figure)
+-            {
+-                const Toy* toy = model.addToys[grid.cells[grid.cursor].figure];
+-                float y = pmin.y + 20;
+-                if (!SwapperStackOfToy(toy, 0, ImVec2(pmin.x + 52, y + 32), 68))
+-                    Portrait(toy, toy->edition, ImVec2(pmin.x + 52, y + 32), 64);
+-                Text(g_display, 20, ImVec2(pmin.x + 96, y + 8), 0xFFFFFF,
+-                    Fit(g_display, 20, Model::AddName(*toy), pmax.x - pmin.x - 110));
+-                Text(g_bold, 14, ImVec2(pmin.x + 96, y + 38), Look::TextDim, L("Versions", "Versions"));
+-                y += 84;
+-                float rowHeight = std::min(46.0f, (pmax.y - y - 110) / std::max(int(model.versions.size()), 1));
+-                for (size_t v = 0; v < model.versions.size(); v++)
+-                {
+-                    const Version& version = model.versions[v];
+-                    ImVec2 a(pmin.x + 16, y), b(pmax.x - 16, y + rowHeight - 6);
+-                    bool focused = model.addVersions && model.addVersion == int(v);
+-                    FocusBox(a, b, focused, 10, Look::Night);
+-                    // The version's picture (the toy's own when it has none), its name, its kind and its game.
+-                    float middle = (a.y + b.y) / 2, picture = std::min(36.0f, b.y - a.y - 6);
+-                    if (!SwapperStackOfToy(toy, version.variant, ImVec2(a.x + 8 + picture / 2, middle), int(picture)) &&
+-                        !ArtworkPicture(
+-                            toy, version.variant, ImVec2(a.x + 8 + picture / 2, middle), int(picture), false))
+-                        Portrait(toy, version.kind, ImVec2(a.x + 8 + picture / 2, middle), int(picture), false,
+-                            version.variant);
+-                    float textX = a.x + 16 + picture;
+-                    Text(g_black, 14, ImVec2(textX, middle - 17), Look::Text,
+-                        Fit(g_black, 14, version.name, b.x - textX - 100));
+-                    std::string detail = VariantLabel(version.kind);
+-                    if (!version.game.empty())
+-                        detail += " · " + version.game;
+-                    Text(g_bold, 12, ImVec2(textX, middle + 2), Look::TextDim,
+-                        Fit(g_bold, 12, detail, b.x - textX - 100));
+-                    std::string mark = version.owned == 0 ? (version.edition.empty() ? "" : L("same tag", "même puce"))
+-                                       : version.owned == 1
+-                                           ? L("owned", "à vous")
+-                                           : std::string(L("owned ×", "à vous ×")) + std::to_string(version.owned);
+-                    TextMiddle(g_bold, 12, b.x - 12 - Measure(g_bold, 12, mark).x, (a.y + b.y) / 2,
+-                        version.owned > 0 ? Look::Bar : Look::TextDimmer, mark);
+-                    int index = int(v);
+-                    AddHit(a, b, [&model, index] { model.FocusVersion(index); });
+-                    g_hits.back().focus = [&model, index] {
+-                        model.addVersions = true;
+-                        model.addVersion = index;
+-                        model.Touch();
+-                    };
+-                    y += rowHeight;
++            if(grid.MaxScroll()>0){
++                float h=(end-top)*grid.visibleHeight/(grid.visibleHeight+grid.MaxScroll());
++                float pos=top+(end-top-h)*grid.scroll/grid.MaxScroll();
++                RoundRect({886,pos},{890,pos+h},Ice,2);
++            }
++            Panel({898,top},{1256,end});
++            AddVersionsPanelHit({898,top},{1256,end});
++            if(current.kind==Cell::Kind::Figure && !model.versions.empty()){
++                const Toy* toy=model.addToys[current.figure];
++                int count=int(model.versions.size());
++                int selected=model.addVersions?std::clamp(model.addVersion,0,count-1):0;
++                const Version& chosen=model.versions[selected];
++                Figure preview{};
++                preview.toy=toy;
++                preview.variant=chosen.variant;
++                const float area=count<=2?258:count==3?221:175;
++                ImVec2 center(1077,top+area/2+3);
++                if(IdleFigure(preview,center,area/168)){
++                    if(model.dialogs.empty()&&!gamemenu::Current().reduceMotion)schedulePanel(50);
++                }else if(!ArtworkPicture(toy,chosen.variant,center,int(area-18),false))
++                    Portrait(toy,chosen.kind,center,int(area-32),false,chosen.variant);
++                float y=top+area;
++                TextCentered(g_black,24,{1077,y+14},Sun,Fit(g_black,24,chosen.name,328));
++                std::string status=chosen.owned?L("Owned","Possédée")+std::string(" ×")+std::to_string(chosen.owned):
++                    chosen.edition.empty()?L("Not owned","Non possédée"):L("Same tag","Même puce");
++                TextCentered(g_bold,17,{1077,y+43},Ice,status+"   ·   "+std::to_string(count)+
++                    (count==1?L(" edition"," édition"):L(" editions"," éditions")));
++                y+=65;
++                float line=std::min(62.f,(596-y)/count);
++                for(int i=0;i<count;++i,y+=line){
++                    const auto& v=model.versions[i];
++                    ImVec2 a(912,y),b(1242,y+line-5);
++                    bool lit=selected==i;
++                    Box(a,b,lit?0x20496B:Midnight,lit?(model.addVersions?Sun:Ice):0x245276,10,lit?2:1);
++                    float mid=(a.y+b.y)/2;
++                    int d=int(std::min(44.f,line-10));
++                    if(!ArtworkPicture(toy,v.variant,{940,mid},d,false))
++                        Portrait(toy,v.kind,{940,mid},d,false,v.variant);
++                    std::string label=v.name;
++                    if(v.owned)label+=" ×"+std::to_string(v.owned);
++                    TextMiddle(g_black,17,970,mid-(line>=42?9:0),Look::Text,Fit(g_black,17,label,262));
++                    if(line>=42){
++                        auto sub=VariantLabel(v.kind);
++                        std::string detail=std::string(sub)+(v.game.empty()?"":" · "+v.game);
++                        TextMiddle(g_bold,14,970,mid+10,Look::TextSoft,Fit(g_bold,14,detail,262));
++                    }
++                    // Previewing a version never creates a file. Creation has a distinct target.
++                    AddHit(a,b,[&model,i]{model.addVersions=true;model.addVersion=i;model.Touch();});
+                 }
+-                // A swapper: mix its halves before it is made (X).
+-                if (toy->category == Category::SwapTop && !model.versions.empty())
+-                {
+-                    const ImVec2 a(pmin.x + 16, pmax.y - 64), b(pmax.x - 16, pmax.y - 18);
+-                    PlainButton(a, b, L("Swap halves", "Changer les moitiés"), 15, false);
+-                    AddHit(a, b, [&model] {
+-                        model.SwapFromAdd(model.versions[size_t(model.addVersions ? model.addVersion : 0)]);
+-                    });
+-                }
++                ImVec2 a(912,600),b(1242,650);
++                GoldButton(a,b,chosen.owned?L("Create another copy","Créer une copie"):L("Create figure","Créer la figurine"),20,false);
++                AddHit(a,b,[&model,selected]{
++                    model.addVersion=selected;
++                    model.addVersions=true;
++                    model.Run(Command::Accept);
++                });
++            }else{
++                PictureAt(GiantsAsset("logo.png"),{1077,307},250,false);
++                PlainButton({914,454},{1240,515},L("Show all figures","Tout afficher"),20,true);
++                AddHit({914,454},{1240,515},[&model]{model.Run(Command::Accept);});
+             }
+-            const bool onShowAll = !grid.cells.empty() && grid.cells[grid.cursor].kind == Cell::Kind::Fold;
+-            std::vector<HintItem> hints{ { 'A', model.addVersions ? L("Create", "Créer")
+-                                                : onShowAll       ? L("Show all", "Tout voir")
+-                                                                  : L("Choose", "Choisir") } };
+-            if (model.addVersions && !grid.cells.empty() && grid.cells[grid.cursor].kind == Cell::Kind::Figure &&
+-                model.addToys[grid.cells[grid.cursor].figure]->category == Category::SwapTop)
+-                hints.push_back({ 'X', L("Swap halves", "Changer les moitiés") });
+-            hints.push_back({ 'L', L("Section", "Section") });
+-            hints.push_back({ 'B', L("Back", "Retour") });
+-            Footer(hints);
++            Footer({{'A',model.addVersions?L("Create","Créer"):L("Choose","Choisir")},
++                    {'L',L("Section","Section")},{'B',L("Back","Retour")}});
+         }
+ 
+         // --- Names -----------------------------------------------------------------------------------------------------
+@@ -4332,7 +4473,7 @@
+             char subtitle[96];
+             snprintf(subtitle, sizeof(subtitle), L("collection · %d figures", "collection · %d figurines"),
+                 int(model.figures.size()));
+-            Header(L("MANAGE", "GÉRER"), subtitle);
++            Header(L("COLLECTION TOOLS", "GÉRER"), subtitle);
+             Hints(1248, 44, { { 'B', L("Back", "Retour") } });
+             const std::string names[] = { L("Trash", "Corbeille"), L("Backups", "Sauvegardes"), L("Import", "Importer"),
+                 L("Export", "Exporter"), L("Unknown toys", "Jouets inconnus"), L("Tidy", "Ranger") };
+@@ -4343,21 +4484,22 @@
+             float y = min.y + 20;
+             for (int i = 0; i < 6; i++)
+             {
+-                ImVec2 a(min.x + 16, y), b(max.x - 16, y + 52);
++                ImVec2 a(min.x + 16, y), b(max.x - 16, y + 60);
+                 bool lit = m.section == i;
+                 bool focused = lit && !m.inPanel;
+-                Box(a, b, lit ? Look::CardSelected : Look::Raised, Look::CardBorder, 12, 1);
++                Box(a, b, lit ? Sun : 0x102D4C, Look::CardBorder, 12, 1);
+                 if (focused)
+                     FocusRing(a, b, 12);
+-                TextMiddle(g_black, 17, a.x + 16, y + 26, Look::Text, names[i]);
++                TextMiddle(g_black, 20, a.x + 16, y + 30, lit?Midnight:Look::Text, names[i]);
+                 if (counts[i] >= 0)
+-                    TextMiddle(g_black, 16, b.x - 16 - Measure(g_black, 16, std::to_string(counts[i])).x, y + 26,
+-                        Look::TextDim, std::to_string(counts[i]));
++                    TextMiddle(g_black, 16, b.x - 16 - Measure(g_black, 16, std::to_string(counts[i])).x, y + 30,
++                        lit?Midnight:Ice, std::to_string(counts[i]));
+                 AddHit(a, b, [&model, i] { model.FocusManage(i, 0, false); });
+-                y += 62;
++                y += 70;
+             }
+             ImVec2 pmin(350, 88), pmax(1248, 664);
+             Panel(pmin, pmax);
++            PictureAt(GiantsAsset("logo.png"),{181,591},150,false);
+             float x = pmin.x + 24;
+             y = pmin.y + 20;
+             auto heading = [&](const std::string& text) {
+@@ -4482,6 +4624,60 @@
+         }
+ 
+         // --- Dialog ------------------------------------------------------------------------------------------------------
++
++        // Keep writes off the active portal. Manage can enter Backups without
++        // going through the figure action menu, so check both entry points.
++        bool EditableCopy(Model& model, int index)
++        {
++            if (index < 0 || index >= int(model.figures.size()) || netplay::Online()) return false;
++            const auto& f = model.figures[index];
++            return !f.realCopy && !model.CardBusy(f) && model.SeatOf(f.path) < 0;
++        }
++
++        void BlockWrite(Model& model, const char* reason)
++        {
++            model.dialogs.push_back({"Figure protected", reason, {"Back"}, 0, false, [](int){}});
++            model.Touch();
++        }
++
++        void ProtectRestore(Model& model)
++        {
++            if (model.dialogs.empty() || model.backup < 0 || model.backup >= int(model.backups.size())) return;
++            auto& d = model.dialogs.back();
++            if (d.buttons.size() != 2 || d.title != L("Restore a backup", "Restaurer une sauvegarde")) return;
++            const int index = model.figure;
++            const auto path = model.figures[index].path, chosen = model.backups[model.backup];
++            FigureData before{}, replacement{};
++            if (!LoadFigure(path,before) || !LoadFigure(chosen,replacement) ||
++                !std::equal(before.begin(),before.begin()+32,replacement.begin())) {
++                model.dialogs.pop_back();
++                BlockWrite(model,"Restore blocked. Check the figure and backup identity.");
++                return;
++            }
++            auto label = [&](const FigureData& bytes) -> std::string {
++                figures::FigureStats st;
++                if (figures::ReadStats(bytes,st) != figures::AreaState::Valid) return "No recorded stats";
++                return "Level " + std::to_string(figures::LevelForExperience(
++                    figures::ExperienceFor(st,model.LevelCap()),model.LevelCap())) +
++                    "   /   " + std::to_string(st.gold) + " gold";
++            };
++            d.title = "Restore this copy?";
++            d.text = model.figures[index].file + "  •  " + label(before) + "  →  " + label(replacement);
++            d.focused = 1;
++            auto restore = std::move(d.done);
++            d.done = [index,path,chosen,before,replacement,restore=std::move(restore)](int choice) {
++                auto& m = Get();
++                if (choice == 0) {
++                    FigureData now{}, backup{};
++                    if (!EditableCopy(m,index) || m.figures[index].path != path ||
++                        !LoadFigure(path,now) || now != before || !LoadFigure(chosen,backup) || backup != replacement) {
++                        BlockWrite(m,"Figure or backup changed. Reopen the Toy Box.");
++                        return;
++                    }
++                }
++                restore(choice);
++            };
++        }
+ 
+         void DrawDialog(Model& model)
+         {
+@@ -4491,7 +4687,7 @@
+             AddHit(ImVec2(0, 0), ImVec2(CanvasWidth, CanvasHeight()), {});
+             g_hits.back().hover = false;
+             Fill(ImVec2(0, 0), ImVec2(CanvasWidth, CanvasHeight()), Look::Night, 0.6f);
+-            float width = 600;
++            float width = 670;
+             std::vector<std::string> lines =
+                 dialog.text.empty() ? std::vector<std::string>() : Wrap(g_bold, 16, dialog.text, width - 56);
+             float height = 80 + lines.size() * 22 + (lines.empty() ? 0 : 16) + dialog.buttons.size() * 58 + 10;
+@@ -4523,7 +4719,8 @@
+                         FocusRing(a, b, 12);
+                 }
+                 else
+-                    PlainButton(a, b, dialog.buttons[i], 16, focused);
++                    if(focused)GoldButton(a,b,dialog.buttons[i],19,false);
++                    else PlainButton(a,b,dialog.buttons[i],19,false);
+                 int index = int(i);
+                 AddHit(a, b, [&model, index] { model.FocusDialogButton(index); });
+                 g_hits.back().focus = [&model, index] {
+@@ -4560,11 +4757,13 @@
+         {
+             using namespace look;
+             using look::CanvasWidth, look::CanvasHeight;
++            GiantsSky();
+             DrawRail(model);
+             std::vector<CommandLine> lines = model.CommandLines();
+             std::vector<std::string> headers = model.CommandHeaders();
+             const CommandsLayout layout = look::Commands(int(lines.size()), model.commandRow, !model.toast.empty());
+-            PageTitle(L("Controls", "Commandes"), L("Saved as you change them", "Enregistré à chaque changement"));
++            TextMiddle(g_black,31,PageLeft,PageTop+17,Sun,L("Controls","Commandes"));
++            TextMiddle(g_bold,17,PageLeft+198,PageTop+18,Ice,L("Changes save automatically","Enregistrement automatique"));
+             constexpr float CellWidth = CommandsCellWidth;
+             const int columns = int(headers.size());
+             const float cellsLeft = CommandsCellLeft(columns, 0);
+@@ -4610,6 +4809,7 @@
+                 float cy = y + layout.rowHeight / 2;
+                 bool focusedRow = model.commandRow == index;
+                 ImVec2 rowA(PageLeft, y), rowB(PageRight, y + layout.rowHeight);
++                RoundRect(rowA,rowB,focusedRow?0x18486B:0x071D38,Radius::Row);
+                 if (line.cells.empty())
+                 {
+                     if (focusedRow)
+@@ -4689,57 +4889,290 @@
+ 
+         // The panel over the running game (look::Main): the game's name and the profile, the volume, the rows, the hints.
+         // The focus is the accent's ring; the game stays visible on the left.
+-        void DrawMenu(Model& model)
++        std::string GiantsAsset(const char* file)
+         {
++            const char* root = std::getenv("ARKEYAN_DATA");
++            return std::string(root && *root ? root : "/sdcard/Arkeyan") + "/Giants/launcher-cache/" + file;
++        }
++
++        int menuPanel=0;
++        bool recent=false;
++        size_t quickPage=0;
++        int lastAim=-1;
++        uint64_t aimTime=0;
++        void ElementCue(const Toy* toy) {
++            if(!toy)return;
++            const char* setting=std::getenv("ARKEYAN_ODIN_CUE");
++            int gain=setting?std::clamp(std::atoi(setting),0,100):0;
++            if(!gain)return;
++            static SDL_AudioStream* stream=nullptr;
++            SDL_AudioSpec format{SDL_AUDIO_S16LE,1,32000};
++            if(!stream)stream=SDL_OpenAudioDeviceStream(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK,&format,nullptr,nullptr);
++            if(!stream)return;
++            auto file=GiantsAsset(("cues/"+std::string(ElementId(toy->element))+".wav").c_str());
++            size_t len=0;
++            auto* data=static_cast<Uint8*>(SDL_LoadFile(file.c_str(),&len));
++            if(!data)return;
++            // Local cue cache is mono 32 kHz PCM. Skip the WAV headers and fade the tail.
++            for(size_t p=12;p+8<len;) {
++                Uint32 size=0;std::memcpy(&size,data+p+4,4);
++                if(size>len-p-8)break;
++                if(std::memcmp(data+p,"data",4)==0){
++                    int n=int(std::min(size/2,Uint32(11000)));
++                    auto* samples=reinterpret_cast<Sint16*>(data+p+8);
++                    for(int j=0;j<n;j++)samples[j]=Sint16(samples[j]*std::min(1.f,(n-j)/3500.f));
++                    SDL_ClearAudioStream(stream);
++                    SDL_SetAudioStreamGain(stream,gain/140.f);
++                    SDL_PutAudioStreamData(stream,samples,n*2);
++                    SDL_FlushAudioStream(stream);
++                    SDL_ResumeAudioStreamDevice(stream);
++                    break;
++                }
++                p+=8+size+(size&1);
++            }
++            SDL_free(data);
++        }
++        void QuickPanel(Model& model,bool online){
+             using namespace look;
+-            using look::CanvasWidth, look::CanvasHeight;
+-            const std::vector<MenuRow> rows = model.MainRows();
+-            const bool online = rows.size() == look::MainRows;
+-            const MainLayout layout = look::Main(online, !online);
+-            Fill(ImVec2(0, 0), ImVec2(MainLeft, CanvasHeight()), Colour::Scrim, 0.28f);
+-            // A soft shadow on the game along the panel's edge.
+-            for (int i = 0; i < 8; i++)
+-                Fill(ImVec2(MainLeft - 24 + i * 3, 0), ImVec2(MainLeft - 21 + i * 3, CanvasHeight()), 0x000000,
+-                    0.03f * float(i + 1));
+-            Fill(ImVec2(MainLeft, 0), ImVec2(CanvasWidth, CanvasHeight()), Colour::Page, 0.98f);
+-            Fill(ImVec2(MainLeft, 0), ImVec2(MainLeft + 1, CanvasHeight()), Colour::Hairline);
+-            AddHit(ImVec2(MainLeft, 0), ImVec2(CanvasWidth, CanvasHeight()), {});
+-            g_hits.back().hover = false;
+-            const float left = MainLeft + MainPad, right = CanvasWidth - MainPad;
++            const auto& v=gamemenu::Current();
+ 
+-            // The profile's pill, then the game's name in what is left.
+-            const std::string player = PlayerName();
+-            float pillWidth = std::min(200.0f, 6 + 32 + 10 + Measure(g_black, 14, player).x + 14);
+-            ImVec2 pa(right - pillWidth, MainPad - 2), pb(right, MainPad + 42);
+-            RoundRect(pa, pb, Colour::Border, 22);
+-            RoundRect(ImVec2(pa.x + 1, pa.y + 1), ImVec2(pb.x - 1, pb.y - 1), Colour::Raised, 21);
+-            Avatar(ImVec2(pa.x + 6 + 16, (pa.y + pb.y) / 2), 32);
+-            TextMiddle(g_black, 14, pa.x + 6 + 32 + 10, (pa.y + pb.y) / 2, Colour::Text,
+-                Fit(g_black, 14, player, pb.x - 12 - (pa.x + 48)));
+-            std::string title = GameTitle(model);
+-            float size = 22;
+-            while (size > 14 && Measure(g_title, size, title).x > pa.x - 12 - left)
+-                size -= 1;
+-            Text(g_title, size, ImVec2(left, MainPad), Look::Accent, title);
+-            const std::string& version = gamemenu::Current().version;
+-            Text(g_bold, 13, ImVec2(left, MainPad + 26), Colour::TextDim,
+-                Fit(g_bold, 13, "Arkeyan" + (version.empty() ? std::string() : " \xC2\xB7 " + version),
+-                    pa.x - 12 - left));
+-
+-            if (online)
+-            {
+-                const auto status = netplay::SessionStatus();
+-                const size_t peer = netplay::Hosting() ? 1 : 0;
+-                const float y = MainPad + MainHeader + 16;
+-                Fill(ImVec2(left, y), ImVec2(right, y + 56), Colour::Raised);
+-                Avatar(ImVec2(left + 24, y + 28), 32, peer);
+-                const auto name = std::string(L("Online with ", "En ligne avec ")) + profiles::Current()[peer].name;
+-                Text(g_black, 14, ImVec2(left + 50, y + 8), Colour::Text, Fit(g_black, 14, name, right - left - 60));
+-                char info[128];
+-                snprintf(info, sizeof(info), "%llu ms  %uf  %s", static_cast<unsigned long long>(status.roundTripMs),
+-                    status.delay, status.goodChecks ? L("in sync", "synchronisé") : L("checking", "vérification"));
+-                Text(g_bold, 12, ImVec2(left + 50, y + 32), Colour::TextDim, info);
++            static int preview=-1;
++            static uint64_t until=0, sample=0, frames=0;
++            static std::string fps;
++            const uint64_t now=SDL_GetTicks();
++            const auto count=gpu::FramesPresented();
++            if(!sample||now>sample+1800){sample=now;frames=count;fps="Measuring";}
++            if(now>=sample+500){
++                float rate=float(count-frames)*1000/(now-sample);
++                char buf[64];std::snprintf(buf,sizeof(buf),"%.0f fps    /    %.1f ms",rate,rate>0?1000/rate:0);
++                fps=buf;frames=count;sample=now;
+             }
++            auto cycle=[](){menuPanel=(menuPanel+1)%4;recent=false;quickPage=0;};
++            const char* titles[]={"Dashboard","Shortcuts","Favorites","Close"};
++            auto preset=[&model,online](int i){
++                if(online){model.Notice("Presets are unavailable online",3);return;}
++                if(preview!=i||SDL_GetTicks()>until){
++                    preview=i;until=SDL_GetTicks()+4500;
++                    model.Notice("Select again to apply. Resolution changes at restart.",3);return;
++                }
++                preview=-1;
++                bool ok=gamemenu::SetFpsLimit(i==0?30:60);
++                ok=gamemenu::SetScale(i==0?1:i==1?0:2)&&ok;
++                ok=gamemenu::SetUpscaler(i==1?1:0)&&ok;
++                if(i==1)ok=gamemenu::SetFsrQuality(0)&&ok;
++                model.Notice(ok?"Preset saved. Restart for resolution changes.":"Check picture settings. Some changes could not be saved.",4);
++            };
++            int pressed=panelRequest.exchange(0);
++            if(pressed==2 && !menuPanel){menuPanel=3;recent=false;quickPage=0;pressed=0;}
++            if(pressed==1)cycle();
++            if(pressed==4)menuPanel=0;
++            panelShowing=menuPanel!=0;
++            auto previous=[](Model& m)->const Figure*{
++                if(m.seats.empty()||m.realPortal||netplay::Online()||!m.SeatWritable(0)||!m.SeatFigure(0))return nullptr;
++                const auto& path=m.seats[0].previous;
++                if(path.empty()||m.SeatOf(path)>=0)return nullptr;
++                for(auto& f:m.figures)
++                    if(f.path==path&&f.toy&&m.Accepts(m.seats[0],f)&&!m.CardBusy(f)&&!f.realCopy&&f.state!=figures::AreaState::Damaged)
++                        return &f;
++                return nullptr;
++            };
++            auto swapBack=[&model,previous]{
++                if(auto* f=previous(model)){std::string path=f->path;model.DropCard(0,path);model.Touch();}
++                else model.Notice("No previous Skylander available",2);
++            };
++            const Figure* prior=previous(model);
++            if(pressed==3){swapBack();return;}
++            Box({MainLeft+157,114},{MainLeft+315,160},Midnight,Colour::Border,11,1);
++            TextCentered(g_black,17,{MainLeft+236,137},prior?Sun:Look::TextDim,"Y   Previous");
++            AddHit({MainLeft+157,114},{MainLeft+315,160},swapBack);
++            int current=v.fpsLimit==30&&v.scale==1&&!v.upscaler?0:
++                v.fpsLimit==60&&!v.scale&&v.upscaler==1&&!v.fsrQuality?1:
++                v.fpsLimit==60&&v.scale==2&&!v.upscaler?2:-1;
++            if(menuPanel==1&&pressed==2)preset((current+1)%3);
++
++            constexpr float x0=MainLeft+322;
++            Box({x0,110},{CanvasWidth-MainPad,158},Midnight,Colour::Border,12,1);
++            TextCentered(g_black,17,{(x0+CanvasWidth-MainPad)*.5f,134},Ice,std::string("R3   ")+titles[menuPanel]);
++            AddHit({x0,110},{CanvasWidth-MainPad,158},cycle);
++            if(!menuPanel)return;
++            RoundRect({44,106},{657,666},Colour::Page,22,.98f);
++            if(menuPanel==3){
++
++
++                auto list=[&](bool history){
++                    std::vector<const Figure*> entries;
++                    if(model.seats.empty()||online||model.realPortal||!model.SeatWritable(0))return entries;
++                    for(const auto& f:model.figures){
++                        if(!f.toy||!model.Accepts(model.seats[0],f)||model.CardBusy(f)||model.SeatOf(f.path)>0)continue;
++                        if(history?!f.lastUsed.empty():f.favourite)entries.push_back(&f);
++                    }
++                    if(history)std::stable_sort(entries.begin(),entries.end(),[](auto* a,auto* b){return a->lastUsed>b->lastUsed;});
++                    return entries;
++                };
++                auto picks=list(recent);
++                auto equip=[&model](std::string path){
++                    if(model.SeatOf(path)!=0)model.DropCard(0,path);
++                    model.Touch();
++                };
++                if(pressed==2 && !picks.empty()){
++                    // Cycle in a stable order even as equipping a figure updates lastUsed.
++                    if(recent)std::sort(picks.begin(),picks.end(),[](auto* a,auto* b){return a->path<b->path;});
++                    size_t next=0;
++                    for(size_t j=0;j<picks.size();++j)if(model.SeatOf(picks[j]->path)==0)next=(j+1)%picks.size();
++                    equip(picks[next]->path);
++                    picks=list(recent);
++                }
++                const size_t pages=std::max<size_t>(1,(picks.size()+4)/5);
++                quickPage%=pages;
++                for(int i=0;i<2;i++){
++                    float x=67+i*289;
++                    RoundRect({x,126},{x+276,181},recent==bool(i)?Sun:Look::Raised,12);
++                    TextCentered(g_black,22,{x+138,153},recent==bool(i)?Midnight:Look::Text,i?"Recent":"Favorites");
++                    AddHit({x,126},{x+276,181},[i]{recent=i;quickPage=0;});
++                }
++                if(picks.empty()){
++                    PictureAt(GiantsAsset("logo.png"),{350,305},245,false);
++                    TextCentered(g_black,22,{350,415},Ice,online||model.realPortal?"Use the active portal to swap":
++                        recent?"No recent Skylanders":"Star a Skylander in Lineup to add it here");
++                }
++                for(size_t i=quickPage*5;i<std::min(picks.size(),quickPage*5+5);++i){
++                    const auto& f=*picks[i];
++                    const bool current=model.SeatOf(f.path)==0;
++                    float y=197+79*(i%5);
++                    Box({67,y},{634,y+71},Look::Surface,current?Sun:Colour::Border,12,1);
++                    CardPortrait(model,f,{110,y+35},58);
++                    TextMiddle(g_black,22,157,y+23,Look::Text,Fit(g_black,22,model.FigureName(f)+(f.serial.size()>=4?"  #"+f.serial.substr(f.serial.size()-4):""),327));
++                    TextMiddle(g_bold,17,157,y+49,Ice,"Lv "+std::to_string(std::min(f.level,15))+"   ·   "+std::to_string(f.stats.gold)+" gold");
++                    TextMiddle(g_black,19,503,y+36,current?Sun:Ice,current?"Equipped":"Swap");
++                    AddHit({67,y},{634,y+71},[equip,path=f.path]{equip(path);});
++                }
++                TextMiddle(g_bold,18,70,623,Look::TextDim,"L3 swaps to the next Skylander");
++                if(pages>1){
++                    PlainButton({427,598},{634,648},"More  "+std::to_string(quickPage+1)+" / "+std::to_string(pages),18,false);
++                    AddHit({427,598},{634,648},[]{++quickPage;});
++                }
++                return;
++            }
++            TextCentered(g_black,34,{350,164},Sun,menuPanel==1?"Performance":"Controller shortcuts");
++            auto line=[](int i,std::string name,std::string value){
++                float y=239+57*i;
++                TextMiddle(g_black,22,80,y,Look::TextDim,name);
++                TextMiddle(g_black,23,326,y,Ice,Fit(g_black,23,value,300));
++            };
++            if(menuPanel==1){
++                line(0,"Live average",fps);
++                line(1,"Frame limit",std::to_string(v.fpsLimit)+" fps");
++                line(2,"Resolution",v.scale?std::to_string(v.scale)+"x":"Automatic");
++                line(3,"Upscaling",v.upscaler==1?"FSR 3":"Off");
++                line(4,"VSync",v.vsync?"On":"Off");
++                const char* labels[]={"Battery","Balanced","Max quality"};
++                for(int i=0;i<3;i++){
++                    float x=67+192*i;
++                    RoundRect({x,516},{x+180,577},current==i?Look::Raised2:Look::Surface,12);
++                    TextCentered(g_black,21,{x+90,546},i==current?Look::Gold:Look::Text,
++                        preview==i&&now<until?"Confirm":labels[i]);
++                    AddHit({x,516},{x+180,577},[preset,i]{preset(i);});
++                }
++                TextCentered(g_bold,19,{350,617},Look::TextDim,"L3   Next preset   ·   Press twice to apply");
++            } else {
++                line(0,"Android Back","Game menu / back");
++                line(1,"Start","Pause gameplay");
++                line(2,"Hold View","Quick swap");
++                line(3,"Aim and release","Equip Skylander");
++                line(4,"Center and release","Cancel swap");
++                line(5,"R3 in menu","Switch panels");
++                line(6,"L3 in menu","Favorites / next");
++                TextCentered(g_bold,18,{350,633},Look::TextDim,"Default bindings   ·   Remap in Settings > Controls");
++            }
++        }
++
++        // The software overlay retains its texture reference until the draw list is submitted.
++        // Reuse the launcher cache and renderer, sampling only the looping idle clip.
++        bool IdleFigure(const Figure& figure, ImVec2 center,float zoom)
++        {
++            using launcher_ui::GiantsPortal;
++            static GiantsPortal actor;
++            static imgui_software::Texture image;
++            static uint64_t last=0;
++            if(!figure.toy)return false;
++            const int key=GiantsPortal::appearance(figure.toy->type,figure.variant);
++            if(key!=actor.type){
++                if(!actor.load(key,GiantsAsset(("portal/"+std::to_string(key)+".portal").c_str())))return false;
++                actor.start=SDL_GetTicks();
++                last=0;
++            }
++            if(actor.parts.empty())return false;
++            const auto& stats=(Get().screen==Screen::Stats)?Get().stats.stats:figure.stats;
++            if(actor.equip(figures::HatFor(stats,"giants"),GiantsPortal::loadout(stats)))last=0;
++            auto now=SDL_GetTicks();
++            if(!last || (!gamemenu::Current().reduceMotion && now-last>=48)){
++                actor.render(actor.spawn+std::fmod(float(now-actor.start)*.03f,float(actor.idle)));
++                image.width=GiantsPortal::W;
++                image.height=GiantsPortal::H;
++                image.pixels.resize(actor.pixels.size());
++                static_assert(sizeof(GiantsPortal::Pixel)==sizeof(uint32_t));
++                std::memcpy(image.pixels.data(),actor.pixels.data(),image.pixels.size()*sizeof(uint32_t));
++                last=now;
++            }
++            g_draw->AddImage(imgui_software::Ref(&image),{center.x-108*zoom,center.y-84*zoom},{center.x+108*zoom,center.y+84*zoom});
++            return true;
++        }
++
++        void DrawMenu(Model& model)
++        {
++            using namespace look;
++            using look::CanvasWidth, look::CanvasHeight;
++            const std::vector<MenuRow> rows = model.MainRows();
++            constexpr bool online = false;
++            const MainLayout layout = look::Main();
++            // Leave the game's render target completely exposed to the left of the menu.
++            Fill({MainLeft,0},{CanvasWidth,CanvasHeight()},Midnight,.97f);
++            g_draw->PushClipRect({MainLeft,0},{CanvasWidth,MainHeader-8},true);
++            PictureAt(GiantsAsset("scenes/fullscreen_205.png"),{MainLeft+245,85},500,false);
++            Fill({MainLeft,0},{CanvasWidth,MainHeader-8},Midnight,.60f);
++            g_draw->PopClipRect();
++            Fill({MainLeft,0},{MainLeft+2,CanvasHeight()},Colour::Border);
++            AddHit({MainLeft,0},{CanvasWidth,CanvasHeight()},{});
++            g_hits.back().hover=false;
++            const float left=MainLeft+MainPad,right=CanvasWidth-MainPad, info=MainLeft+217;
++            const Figure* active=model.seats.empty()?nullptr:model.SeatFigure(0);
++            const ImVec2 center(MainLeft+109,55);
++            bool animated=false;
++            if(active){
++                // The runtime's menu model can predate the latest chapter save.
++                // Re-read a matching virtual copy without touching locks or the live seat.
++                static Figure saved;
++                static Uint64 refreshAt=0;
++                auto now=SDL_GetTicks();
++                if(!active->realCopy&&(saved.path!=active->path||now>=refreshAt)){
++                    Figure fresh;
++                    if(collection::Read(active->path,fresh)&&fresh.serial==active->serial&&
++                        fresh.variant==active->variant&&fresh.type==active->type&&fresh.state==figures::AreaState::Valid)
++                        saved=std::move(fresh);
++                    else saved=*active;
++                    refreshAt=now+800;
++                }
++                if(!active->realCopy&&saved.path==active->path&&saved.serial==active->serial)active=&saved;
++                animated=IdleFigure(*active,center,.78f);
++                if(!animated)HeroPortrait(model,*active,center,114);
++                TextMiddle(g_black,26,info,22,Sun,Fit(g_black,26,model.FigureName(*active),right-info));
++                ElementIconAt(active->toy,nullptr,{info+15,55},28);
++                std::string stats="Saved   ·   Lv "+std::to_string(std::min(active->level,15))+"   ·   "+
++                                  std::to_string(active->stats.gold)+L(" gold"," or");
++                TextMiddle(g_black,20,info+36,55,Colour::Text,Fit(g_black,20,stats,right-info-36));
++                auto label=model.HatName(figures::HatFor(active->stats,"giants"))+"   ·   "+
++                    std::to_string(__builtin_popcount(launcher_ui::GiantsPortal::loadout(active->stats)&0x7fc))+" upgrades";
++                TextMiddle(g_bold,18,info,89,Ice,Fit(g_bold,18,label,right-info));
++            }else{
++                PictureAt(GiantsAsset("logo.png"),center,175,false);
++                TextMiddle(g_black,30,info,44,Sun,L("Game menu","Menu de jeu"));
++                TextMiddle(g_bold,20,info,82,Colour::Text,L("Portal empty","Portail vide"));
++            }
++            Box({MainLeft+14,114},{MainLeft+150,160},Midnight,Colour::Border,10,1);
++            TextCentered(g_black,17,{MainLeft+82,137},Ice,"L3  Favorites");
++            AddHit({MainLeft+14,114},{MainLeft+150,160},[]{menuPanel=menuPanel==3?0:3;recent=false;quickPage=0;});
++            if(model.dialogs.empty())schedulePanel(animated&&!gamemenu::Current().reduceMotion?50:235);
++            QuickPanel(model,online);
+             for (int i = 0; i < int(rows.size()); i++)
+             {
+                 const MenuRow& row = rows[size_t(i)];
+@@ -4755,12 +5188,12 @@
+                     Box(a, b, focused ? Look::CardSelected : Colour::Surface, Colour::Hairline, Radius::Card, 1);
+                     if (focused)
+                         FocusRing(a, b, Radius::Card);
+-                    const float ty = a.y + 24;
++                    const float ty = a.y + 19;
+                     DrawIcon(Icon::Volume, ImVec2(a.x + 16 + 10, ty), 20, Colour::TextSoft);
+-                    TextMiddle(g_bold, 15, a.x + 16 + 20 + 12, ty, Colour::Text, row.label);
+-                    float valueWidth = Measure(g_black, 15, row.value).x;
+-                    TextMiddle(g_black, 15, b.x - 16 - valueWidth, ty, Look::Accent, row.value);
+-                    ImVec2 ta(a.x + 16, b.y - 24), tb(b.x - 16, b.y - 18);
++                    TextMiddle(g_black, 24, a.x + 16 + 20 + 12, ty, Colour::Text, row.label);
++                    float valueWidth = Measure(g_black, 24, row.value).x;
++                    TextMiddle(g_black, 24, b.x - 16 - valueWidth, ty, Look::Accent, row.value);
++                    ImVec2 ta(a.x + 16, b.y - 18), tb(b.x - 16, b.y - 12);
+                     RoundRect(ta, tb, Colour::Raised2, 3);
+                     float at = ta.x + (tb.x - ta.x) * float(row.percent) / 100.0f;
+                     if (row.percent > 0)
+@@ -4780,36 +5213,32 @@
+                 if (i == MainSmallFrom)
+                     Fill(ImVec2(a.x + 4, a.y - MainSeparator / 2 - 4), ImVec2(b.x - 4, a.y - MainSeparator / 2 - 3),
+                         Colour::Hairline);
+-                if (focused)
+-                {
+-                    RoundRect(a, b, Look::CardSelected, Radius::Row);
+-                    FocusRing(a, b, Radius::Row);
+-                }
++                Box(a,b,focused?Sun:(i>=MainSmallFrom?0x0A203C:Colour::Surface),focused?Sun:Colour::Hairline,12,1);
+                 static const Icon Icons[] = { Icon::Volume, Icon::Play, Icon::ToyBox, Icon::Trophy, Icon::Sliders,
+                     Icon::Activity, Icon::Flag, Icon::Quit };
+                 const bool quit = i == Model::MainQuit, small = i >= MainSmallFrom;
+-                const uint32_t ink = quit ? Colour::DangerText : small ? Colour::TextSoft : Colour::Text;
+-                DrawIcon(i == Model::MainPlayOnline ? Icon::Activity : Icons[i], ImVec2(a.x + 16 + 10, cy), 20, ink);
+-                TextMiddle(focused ? g_black : g_bold, small ? 15 : 16, a.x + 16 + 20 + 14, cy, ink,
+-                    Fit(g_black, 16, row.label, b.x - a.x - 140));
++                const uint32_t ink = focused ? Midnight : quit ? Colour::DangerText : small ? Colour::TextSoft : Colour::Text;
++                DrawIcon(Icons[i], ImVec2(a.x + 16 + 10, cy), 25, focused ? Midnight : quit ? ink : Ice);
++                TextMiddle(g_black, small ? 22 : 25, a.x + 16 + 20 + 14, cy, ink,
++                    Fit(g_black, small ? 22 : 25, row.label, b.x - a.x - (row.value.empty() ? 72 : 208)));
+                 if (row.kind == MenuRow::Kind::Toggle)
+                     Switch(ImVec2(b.x - 16 - 20, cy), row.value == L("On", "Oui"), 40, 24);
+                 else if (row.kind == MenuRow::Kind::Choice)
+                 {
+                     // The debug screen's level: Off, Compact or Full, between chevrons when focused.
+                     const bool on = gamemenu::Current().debugScreen != 0;
+-                    float w = Measure(g_black, 14, row.value).x, x = b.x - 16 - (focused ? 18 : 0) - w;
+-                    TextMiddle(g_black, 14, x, cy, on ? Look::Accent : Colour::TextDim, row.value);
++                    float w = Measure(g_black, 19, row.value).x, x = b.x - 16 - (focused ? 18 : 0) - w;
++                    TextMiddle(g_black, 19, x, cy, focused ? Midnight : on ? Ice : Colour::TextDim, row.value);
+                     if (focused)
+                     {
+-                        Chevron(ImVec2(x - 12, cy), 10, Colour::TextSoft, 2);
+-                        Chevron(ImVec2(b.x - 16 - 5, cy), 10, Colour::TextSoft, 0);
++                        Chevron(ImVec2(x - 12, cy), 10, Midnight, 2);
++                        Chevron(ImVec2(b.x - 16 - 5, cy), 10, Midnight, 0);
+                     }
+                 }
+                 else if (!row.value.empty())
+                 {
+-                    float w = Measure(g_bold, 13, row.value).x;
+-                    TextMiddle(g_bold, 13, b.x - 16 - w, cy, Colour::TextDim, row.value);
++                    float w = Measure(g_bold, 19, row.value).x;
++                    TextMiddle(g_bold, 19, b.x - 16 - w, cy, focused ? Midnight : Ice, row.value);
+                 }
+                 AddHit(a, b, [&model, i] { model.FocusMenuRow(i, 0); });
+                 g_hits.back().target = "menu=" + std::to_string(i);
+@@ -4819,24 +5248,22 @@
+             // The hints, under a line.
+             Fill(ImVec2(left, layout.footerTop), ImVec2(right, layout.footerTop + 1), Colour::Hairline);
+             const float fy = layout.footerTop + 14 + 13;
+-            float x = HintsFrom(left, fy, { { 'A', L("Select", "Choisir") }, { 'B', L("Resume", "Reprendre") } });
+-            if (KeyboardStyle())
+-            {
+-                x += 22;
+-                x += KeyCap(ImVec2(x, fy - 13), 26, 12, "F3") + 8;
+-                TextMiddle(g_bold, 14, x, fy, Colour::TextSoft, L("Close", "Fermer"));
+-            }
++            float x = HintsFrom(left,fy,{{'A',L("Select","Choisir")},{'B',L("Resume","Reprendre")}},19);
++            auto warning=Fit(g_bold,17,"Play may continue",std::max(0.f,right-x-9));
++            TextMiddle(g_bold,17,right-Measure(g_bold,17,warning).x,fy,Sun,warning);
+         }
+ 
+-        // The Settings and Extras pages: one list in groups (the focused row's value as a stepper), and what the setting does, its cost
+-        // and when it applies on the right.
++        // Settings and Extras retain the full editing surface.
+         void DrawSettings(Model& model)
+         {
+             using namespace look;
+             using look::CanvasWidth, look::CanvasHeight;
++            GiantsSky();
+             DrawRail(model);
+-            PageTitle(model.extras ? L("Extras", "Bonus") : L("Settings", "Réglages"),
+-                L("Saved as you change them", "Enregistré à chaque changement"));
++            TextMiddle(g_black,38,PageLeft,48,Colour::Text,model.extras ? L("Extras", "Bonus") : L("Settings", "Réglages"));
++            const auto saved=L("Changes save automatically","Enregistrement automatique");
++            TextMiddle(g_bold,20,PageRight-Measure(g_bold,20,saved).x,48,Ice,saved);
++            Fill({PageLeft,80},{PageRight,81},Colour::Border);
+             std::vector<MenuRow> rows = model.SettingsRows();
+             if (rows.empty())
+                 return;
+@@ -4875,25 +5302,20 @@
+             {
+                 const MenuRow& row = rows[i];
+                 if (headingTop[i] >= 0)
+-                    TextMiddle(g_black, Type::Caption, listLeft + 16, listTop + headingTop[i] - scroll + 17,
+-                        Colour::TextDim, Upper(row.heading));
++                    TextMiddle(g_black, 19, listLeft + 16, listTop + headingTop[i] - scroll + 17,
++                        Ice, Upper(row.heading));
+                 ImVec2 a(listLeft, listTop + rowTop[i] - scroll), b(listRight, a.y + SettingsRowHeight);
+-                if (b.y < listTop || a.y > listBottom)
++                if (b.y < listTop+25 || a.y > listBottom-25)
+                     continue;
+                 const float cy = (a.y + b.y) / 2;
+                 const bool focused = int(i) == model.settingsRow;
+                 const int index = int(i);
+-                if (focused)
+-                {
+-                    RoundRect(a, b, Look::CardSelected, Radius::Row);
+-                    FocusRing(a, b, Radius::Row);
+-                }
+-                const bool greyed = !row.unavailable.empty();
+-                TextMiddle(focused ? g_black : g_bold, Type::Body, a.x + 18, cy,
+-                    greyed    ? Colour::TextDim
+-                    : focused ? Colour::Text
+-                              : Colour::TextSoft,
+-                    Fit(g_black, Type::Body, row.label, b.x - a.x - 240));
++                const bool greyed=!row.unavailable.empty();
++                Box(a,b,focused?0x154568:Midnight,focused&&!model.railFocus?Sun:Colour::Hairline,
++                    12,focused&&!model.railFocus?3:1);
++                const float reserve=row.kind==MenuRow::Kind::Action?68:row.kind==MenuRow::Kind::Toggle?100:342;
++                TextMiddle(g_black,22,a.x+18,cy,greyed?Colour::TextDim:Colour::Text,
++                    Fit(g_black,22,row.label,b.x-a.x-reserve));
+                 auto focusRow = [&model, index] {
+                     model.settingsRow = index;
+                     model.Touch();
+@@ -4902,11 +5324,12 @@
+                 g_hits.back().target = "settings=" + std::to_string(index);
+                 g_hits.back().focus = focusRow;
+                 const float right = b.x - 18;
++                const auto value=Fit(g_black,21,row.value,243);
+                 if (greyed)
+                 {
+                     // It cannot change now: its value in the dim colour, no switch (the reason is in the detail).
+-                    TextMiddle(g_black, Type::Body, right - Measure(g_black, Type::Body, row.value).x, cy,
+-                        Colour::TextDim, row.value);
++                    TextMiddle(g_black, 21, right - Measure(g_black, 21, value).x, cy,
++                        Colour::TextDim, value);
+                     continue;
+                 }
+                 if (row.kind == MenuRow::Kind::Toggle)
+@@ -4921,20 +5344,20 @@
+                 }
+                 if (!focused)
+                 {
+-                    TextMiddle(g_black, Type::Body, right - Measure(g_black, Type::Body, row.value).x, cy, Colour::Text,
+-                        row.value);
++                    TextMiddle(g_black, 21, right - Measure(g_black, 21, value).x, cy, Colour::Text,
++                        value);
+                     continue;
+                 }
+                 // The stepper: the value between two chevrons, its place among the values under it.
+-                const float width = 150, x0 = right - width, mid = right - width / 2;
++                const float width = 298, x0 = right - width, mid = right - width / 2;
+                 Chevron(ImVec2(x0 + 6, cy), 12, Colour::TextSoft, 2);
+                 Chevron(ImVec2(right - 6, cy), 12, Colour::TextSoft, 0);
+-                TextCentered(g_black, Type::Body,
++                TextCentered(g_black, 21,
+                     ImVec2(mid, cy - (row.options > 1 || row.kind == MenuRow::Kind::Slider ? 5 : 0)), Look::Accent,
+-                    Fit(g_black, Type::Body, row.value, width - 40));
++                    Fit(g_black, 21, row.value, width - 40));
+                 if (row.kind == MenuRow::Kind::Slider)
+                 {
+-                    ImVec2 ta(mid - 40, cy + 9), tb(mid + 40, cy + 12);
++                    ImVec2 ta(mid - 40, cy + 14), tb(mid + 40, cy + 17);
+                     RoundRect(ta, tb, Colour::Control, 1.5f);
+                     if (row.percent > 0)
+                         RoundRect(
+@@ -4945,7 +5368,7 @@
+                     const float step = std::min(14.0f, (width - 40 - 4 * float(row.options - 1)) / float(row.options));
+                     float sx = mid - (step * float(row.options) + 4 * float(row.options - 1)) / 2;
+                     for (int o = 0; o < row.options; o++, sx += step + 4)
+-                        RoundRect(ImVec2(sx, cy + 9), ImVec2(sx + step, cy + 12),
++                        RoundRect(ImVec2(sx, cy + 14), ImVec2(sx + step, cy + 17),
+                             o <= row.option ? Look::Accent : Colour::Control, 1.5f);
+                 }
+                 AddHit(ImVec2(x0 - 6, a.y), ImVec2(mid, b.y), [&model, index] { model.FocusSettingsRow(index, -1); });
+@@ -4957,23 +5380,43 @@
+             }
+             g_draw->PopClipRect();
+ 
+-            // What the focused setting does.
+-            const MenuRow& row = rows[focus];
+-            const float dx = listRight + SettingsDetailGap, dr = PageRight;
+-            float dy = listTop + 6;
+-            Text(g_black, Type::Heading, ImVec2(dx, dy), Colour::Text, Fit(g_black, Type::Heading, row.label, dr - dx));
+-            dy += 34;
+-            for (const std::string& line : Wrap(g_bold, 15, row.help, dr - dx, 3))
+-            {
+-                Text(g_bold, 15, ImVec2(dx, dy), Colour::TextSoft, line);
+-                dy += 22;
++            const float track=listBottom-listTop;
++            if(y>track){
++                const float thumb=track*track/y;
++                const float y0=listTop+(track-thumb)*scroll/std::max(1.f,y-SettingsRowGap-track);
++                RoundRect({listRight+9,listTop},{listRight+14,listBottom},Colour::Hairline,2);
++                RoundRect({listRight+9,y0},{listRight+14,y0+thumb},Ice,2);
+             }
+-            dy += 14;
++            const MenuRow& row=rows[focus];
++            const float panel=listRight+SettingsDetailGap, dx=panel+21, dr=PageRight-21;
++            Box({panel,listTop},{PageRight,listBottom},Midnight,Colour::Border,18,1,.96f);
++            float dy=listTop+23;
++            TextMiddle(g_black,18,dx,dy+10,Ice,std::to_string(focus+1)+"  /  "+std::to_string(rows.size()));
++            dy+=38;
++            for(const auto& line:Wrap(g_black,28,row.label,dr-dx,2)){
++                Text(g_black,28,{dx,dy},Sun,line);
++                dy+=33;
++            }
++            dy+=9;
++            if(!row.value.empty()){
++                for(const auto& line:Wrap(g_black,21,row.value,dr-dx,2)){
++                    Text(g_black,21,{dx,dy},Ice,line);
++                    dy+=25;
++                }
++                dy+=10;
++            }
++            Fill({dx,dy},{dr,dy+1},Colour::Hairline);
++            dy+=17;
++            for(const auto& line:Wrap(g_bold,21,row.help,dr-dx,6)){
++                Text(g_bold,21,{dx,dy},Colour::TextSoft,line);
++                dy+=27;
++            }
++            dy+=18;
+             if (row.cost >= 0)
+             {
+                 ImVec2 ca(dx, dy), cb(dr, dy + 48);
+                 Box(ca, cb, Colour::Surface, Colour::Hairline, Radius::Row, 1);
+-                TextMiddle(g_bold, 14, ca.x + 16, dy + 24, Colour::TextSoft, L("Graphics card", "Carte graphique"));
++                TextMiddle(g_bold, 18, ca.x + 16, dy + 24, Colour::TextSoft, L("GPU load", "Charge GPU"));
+                 for (int step = 0; step < 5; step++)
+                 {
+                     float sx = cb.x - 16 - (5 - step) * 22 + 4;
+@@ -4984,20 +5427,29 @@
+             }
+             if (!row.unavailable.empty())
+             {
+-                for (const std::string& line : Wrap(g_bold, 14, row.unavailable, dr - dx, 2))
++                for (const std::string& line : Wrap(g_bold, 18, row.unavailable, dr - dx, 2))
+                 {
+-                    TextMiddle(g_bold, 14, dx, dy + 10, Colour::TextDim, line);
+-                    dy += 22;
++                    TextMiddle(g_bold, 18, dx, dy + 10, Colour::TextDim, line);
++                    dy += 23;
+                 }
+             }
+             else if (row.nextStart)
+             {
+                 Disc(ImVec2(dx + 5, dy + 10), 8, Colour::Warning);
+-                TextMiddle(g_bold, 14, dx + 18, dy + 10, Colour::Warning,
++                TextMiddle(g_bold, 18, dx + 18, dy + 10, Colour::Warning,
+                     L("Applies at the next start", "S'applique au prochain démarrage"));
+             }
+-            PageFooter({ { 'A', L("Change", "Changer") }, { 'L', L("Pages", "Pages") },
+-                { 'B', model.fromMenu ? L("Back", "Retour") : L("Close", "Fermer") } });
++            Fill({0,FooterTop()},{CanvasWidth,CanvasHeight()},Midnight);
++            Fill({0,FooterTop()},{CanvasWidth,FooterTop()+1},Colour::Border);
++            // Move focus without changing a setting, including on a touch-only screen.
++            for(int step:{-1,1}){
++                float x=PageRight-(step<0?150:70), y=FooterTop()+9;
++                Box({x,y},{x+70,y+46},Colour::Surface,Colour::Border,10,1);
++                Chevron({x+35,y+23},20,Ice,step);
++                AddHit({x,y},{x+70,y+46},[step]{g_hintCommand=step<0?Command::Up:Command::Down;});
++            }
++            HintsFrom(34,FooterTop()+32,{{'B',model.fromMenu?L("Back","Retour"):L("Close","Fermer")},
++                {'A',g_railFocus?L("Open","Ouvrir"):L("Change","Changer")},{'L',L("Pages","Pages")}},21);
+         }
+ 
+         // "Unlocked Oct 20" / "Débloqué le 20 oct." (the year too when it is not this one).
+@@ -5024,10 +5476,32 @@
+         }
+ 
+         // The Achievements page: the ring and the count, the tabs, the title's achievements as cards of four columns.
++        // Resolve the local disc icon by translated name. Row order can change with progress.
++        bool AchievementArt(const std::string& title,ImVec2 center){
++            static const auto art=[]{
++                std::unordered_map<std::string,std::string> icons,paths;
++                std::ifstream input(GiantsAsset("achievements/list.tsv"));
++                std::string line;
++                while(std::getline(input,line)){
++                    std::istringstream row(line);
++                    std::string kind,a,b,c;
++                    if(!std::getline(row,kind,'\t')||!std::getline(row,a,'\t')||
++                       !std::getline(row,b,'\t')||!std::getline(row,c,'\t'))continue;
++                    if(kind=="A" && !c.empty() && c.find_first_not_of("0123456789")==std::string::npos)
++                        icons[a]=GiantsAsset(("achievements/"+c+".png").c_str());
++                    if(kind=="T" && icons.count(b))paths[c]=icons.at(b);
++                }
++                return paths;
++            }();
++            auto it=art.find(title);
++            return it!=art.end()&&PictureAt(it->second,center,56,false);
++        }
++
+         void DrawAchievements(Model& model)
+         {
+             using namespace look;
+             using look::CanvasWidth, look::CanvasHeight;
++            GiantsSky();
+             DrawRail(model);
+             const int total = int(model.achievementRows.size()), unlocked = model.AchievementsUnlocked();
+             uint32_t score = 0, scoreTotal = 0;
+@@ -5047,7 +5521,7 @@
+             }
+             TextCentered(g_title, 20, ring, Colour::Text, std::to_string(int(std::lround(part * 100))) + "%");
+             const float tx = PageLeft + 96 + 28;
+-            Title(L("Achievements", "Succès"), ImVec2(tx, PageTop + 10), Type::Title);
++            TextMiddle(g_black,30,tx,PageTop+26,Sun,L("Achievements","Succès"));
+             std::string count = toybox::French() ? std::to_string(unlocked) + " sur " + std::to_string(total)
+                                                  : std::to_string(unlocked) + " of " + std::to_string(total);
+             Text(g_black, 16, ImVec2(tx, PageTop + 54), Colour::Text, count);
+@@ -5120,9 +5594,11 @@
+                     ringShown = true;
+                 }
+                 const ImVec2 medal(a.x + 16 + 24, a.y + 16 + 24);
++                if(item.secret||!AchievementArt(item.name,medal)){
+                 Disc(medal, 48, open ? Look::Accent : Colour::Raised2);
+                 DrawIcon(open ? Icon::Trophy : Icon::Lock, medal, open ? 26 : 22, open ? Colour::Well : Colour::TextDim,
+                     open ? 2.2f : 2);
++                }
+                 std::string points = std::to_string(item.points) + " G";
+                 TextMiddle(g_black, 14, b.x - 16 - Measure(g_black, 14, points).x, medal.y,
+                     open ? Look::Accent : Colour::TextDim, points);
+@@ -5178,7 +5654,42 @@
+         void DrawWheel(Model& model)
+         {
+             WheelState& w = model.wheel;
+-            Disc(WheelCenter(), int(WheelRadius * 2 + 150), Look::Night, 0.72f);
++            Fill({0,0},{1280,CanvasHeight()},Look::Night,.72f);
++            Disc(WheelCenter(), 606, Look::Page, .91f);
++            Ring(WheelCenter(),440,0x3C7495,3);
++            const int pick = w.aimed >= 0 ? w.figures[w.aimed] : -1;
++            const Figure* preview = pick >= 0 ? &model.figures[pick] : model.SeatFigure(w.seat);
++            TextCentered(g_title,28,{162,104},Look::Gold,"Quick swap");
++            TextCentered(g_black,21,{162,150},Look::Text,model.SeatLabel(w.seat));
++            if(lastAim!=pick){
++                aimTime=SDL_GetTicks();lastAim=pick;
++                if(pick>=0)ElementCue(preview->toy);
++            }
++            if(pick>=0&&!gamemenu::Current().reduceMotion&&SDL_GetTicks()-aimTime<180)schedulePanel(24);
++            int shown=0;
++            for(int j=0;j<8;++j)
++            {
++                const int f=w.figures[j];
++                if(f<0) continue;
++                float y=219+47*shown++;
++                RoundRect({27,y-21},{299,y+21},j==w.aimed?Look::Raised2:Look::Surface,10);
++                const auto& hero=model.figures[f];
++                ElementIconAt(hero.toy,nullptr,{53,y},32);
++                TextMiddle(g_black,20,81,y,j==w.aimed?Look::Gold:Look::Text,Fit(g_black,20,giants_copy::label(hero,model.figures)+" "+model.FigureName(hero),210));
++            }
++            if (preview)
++            {
++                RoundRect({973,132},{1255,550},Look::Page,22,.95f);
++                if(IdleFigure(*preview,{1114,276},1.25f)){
++                    if(!gamemenu::Current().reduceMotion)schedulePanel(50);
++                }else HeroPortrait(model,*preview,{1114,276},210);
++                TextCentered(g_bold,18,{1114,388},model.OutOfHealth(*preview)?Look::Gold:Look::Text,
++                    model.OutOfHealth(*preview)?"Out of health":"Ready");
++                TextCentered(g_black,25,{1114,423},Look::Gold,Fit(g_black,25,model.FigureName(*preview),258));
++                ElementIconAt(preview->toy,nullptr,{1040,476},41);
++                TextMiddle(g_black,21,1074,476,Look::Text,ElementsLabel(preview->toy,nullptr));
++                TextCentered(g_bold,20,{1114,518},Look::TextDim,Fit(g_bold,20,giants_copy::label(*preview,model.figures)+"  "+model.LevelLine(*preview),256));
++            }
+             const SeatState& s = model.seats[w.seat];
+             const Figure* current = model.SeatFigure(w.seat);
+             for (int i = 0; i < Model::WheelPlaces; i++)
+@@ -5188,33 +5699,23 @@
+                     WheelCenter().x + std::cos(angle) * WheelRadius, WheelCenter().y + std::sin(angle) * WheelRadius);
+                 bool aimed = w.aimed == i;
+                 int index = w.figures[i];
++                if(index<0)continue;
++                float pulse=aimed&&!gamemenu::Current().reduceMotion?std::max(0.f,1.f-float(SDL_GetTicks()-aimTime)/165):0.f;
+                 if (aimed)
+-                    Disc(at, 118, Look::Gold, 0.35f);
++                    Disc(at, 146+10*pulse, Look::Gold, 0.35f);
+                 if (index >= 0)
+                 {
+                     const Figure& f = model.figures[index];
+-                    CardPortrait(model, f, at, 92);
+-                    std::string name = model.FigureName(f);
+-                    TextCentered(g_black, 15, ImVec2(at.x, at.y + 60), aimed ? Look::GoldText : Look::Text,
+-                        Fit(g_black, 15, name, 170));
+-                    // The card's words: the level for this game, unless the place says more.
+-                    std::string tag = model.LevelLine(f);
+-                    int on = model.SeatOf(f.path);
+-                    if (on == w.seat)
+-                        tag = L("playing now", "en jeu");
+-                    else if (on >= 0)
+-                        tag = model.SeatTag(on) + L(": swap players", " : échanger");
+-                    TextCentered(g_bold, 12, ImVec2(at.x, at.y + 78), Look::TextDimmer, tag);
++                    CardPortrait(model, f, at, aimed?132+8*pulse:122);
++                    ElementIconAt(f.toy,nullptr,{at.x+49,at.y+34},32);
++                    RoundRect({at.x-57,at.y+67},{at.x+57,at.y+94},Look::Surface,11);
++                    TextCentered(g_black,18,{at.x,at.y+80},aimed?Look::Gold:Look::Text,
++                        model.SeatOf(f.path)==w.seat ? "Active" : f.state == figures::AreaState::Valid ? "Lv " + std::to_string(std::min(f.level,15)) : "New");
+                     if (w.places[i].pinned)
+                         Star(ImVec2(at.x + 38, at.y - 38), 10, Look::Gold);
+                 }
+-                else
+-                {
+-                    // An empty place fills from this game's recent figures; it needs no words.
+-                    DashedCircle(at, 30, Look::Control, 2);
+-                }
+                 if (aimed)
+-                    Ring(at, 104, Look::Gold, 5);
++                    Ring(at, 138+8*pulse, Look::Gold, 5);
+                 if (aimed && w.pinHoldStart != 0)
+                 {
+                     float t = std::min(float(g_frameTime - w.pinHoldStart) / 6e8f, 1.0f);
+@@ -5230,14 +5731,14 @@
+             if (w.aimed < 0)
+                 Ring(WheelCenter(), 122, Look::Text, 3);
+             TextCentered(
+-                g_display, 18, ImVec2(WheelCenter().x, WheelCenter().y + 74), Look::Gold, model.SeatLabel(w.seat));
+-            TextCentered(g_bold, 12, ImVec2(WheelCenter().x, WheelCenter().y + 96), Look::TextDim,
++                g_display, 21, ImVec2(WheelCenter().x, WheelCenter().y + 74), Look::Gold, model.SeatLabel(w.seat));
++            TextCentered(g_bold, 16, ImVec2(WheelCenter().x, WheelCenter().y + 101), Look::TextDim,
+                 L("release here: cancel", "relâcher ici : annuler"));
+             (void)s;
+             // Hints under the wheel.
+             float y = CanvasHeight() - 44;
+             std::vector<HintItem> hints = { { 'A', L("Swap", "Changer") }, { 'Y', L("All", "Tout") },
+-                { 'L', L("Other seat", "Autre place") }, { 'X', L("hold: pin here", "maintenir : épingler ici") },
++                { 'L', L("Switch slot", "Changer de place") }, { 'X', L("hold: pin here", "maintenir : épingler ici") },
+                 { 'B', L("Cancel", "Annuler") } };
+             float width = 0;
+             for (const HintItem& hint : hints)
+@@ -5265,8 +5766,9 @@
+ 
+         void DrawWheelList(Model& model)
+         {
+-            ImVec2 min(110, 40), max(1170, CanvasHeight() - 40);
++            ImVec2 min(110, 68), max(1170, CanvasHeight() - 40);
+             Panel(min, max, 0.95f);
++            PictureAt(GiantsAsset("logo.png"),{max.x-94,min.y+46},133,false);
+             std::string title = model.SeatLabel(model.wheel.seat) + L(": choose", " : choisissez");
+             float w = Title(title, ImVec2(min.x + 28, min.y + 18), 28);
+             const Figure* now = model.SeatFigure(model.wheel.seat);
+@@ -5358,7 +5860,7 @@
+         g_mono = io.Fonts->AddFontDefaultBitmap();
+         imgui_software::Init();
+         // The one accent: the running game's colour (Arkeyan Launcher's), readable on the panels.
+-        Look::SetAccent(::game::Current().info.glow);
++        Look::SetAccent(0xFFD052);
+         return g_bold != nullptr && g_black != nullptr && g_display != nullptr && g_title != nullptr;
+     }
+ 
+@@ -5423,6 +5925,22 @@
+         g_drops.clear();
+         if (g_drag.pressed && (!model.open || model.screen != Screen::Home || !model.dialogs.empty()))
+             g_drag = {};
++        if (model.open && (model.screen == Screen::Stats || model.screen == Screen::Backups)) {
++            const int index = model.screen == Screen::Stats ? model.stats.figure : model.figure;
++            if (!EditableCopy(model, index)) {
++                model.screen = index >= 0 && index < int(model.figures.size()) ? Screen::Figure : Screen::Home;
++                BlockWrite(model,"Use an unlocked copy off the portal to edit or restore.");
++            } else if (model.screen == Screen::Backups) {
++                ProtectRestore(model);
++            }
++        }
++        if(!model.open||model.screen!=Screen::Wheel)lastAim=-1;
++        const bool mainMenu=model.open&&model.screen==Screen::Menu&&model.dialogs.empty();
++        editingChanged.store(model.open && model.screen==Screen::Stats && model.dialogs.empty() && model.stats.Changed());
++        if(!mainMenu)panelShowing=false;
++        menuVisibleAt.store(mainMenu?SDL_GetTicks():0);
++
++        if(!mainMenu){menuPanel=0;panelRequest.store(0);}
+         bool overGame = !model.open || model.screen == Screen::Wheel || model.screen == Screen::WheelList ||
+                         model.screen == Screen::Menu;
+         if (overGame)
+@@ -5435,6 +5953,7 @@
+         }
+         else
+         {
++
+             switch (model.screen)
+             {
+             case Screen::Home: DrawHome(model); break;
+--- a/look.h
++++ b/look.h
+@@ -61,19 +61,19 @@
+     // Colours (0xRRGGBB): Arkeyan Launcher's greys and inks (its launcher_theme.h). The accent is not here: it is the game's.
+     namespace Colour
+     {
+-        constexpr uint32_t Scrim = 0x0A0A0E;      // over the game beside the F3 menu's panel
+-        constexpr uint32_t Page = 0x1E1E24;       // the full screens, the panel over the game, the toasts
+-        constexpr uint32_t Surface = 0x26262C;    // the rail, cards, panels on a page
+-        constexpr uint32_t Raised = 0x2C2C34;     // chips, the profile's pill, controls on a card
+-        constexpr uint32_t Raised2 = 0x3A3A42;    // buttons, the selected rail row, a focused row or card
++        constexpr uint32_t Scrim = 0x041027;      // over the game beside the F3 menu's panel
++        constexpr uint32_t Page = 0x07182F;       // the full screens, the panel over the game, the toasts
++        constexpr uint32_t Surface = 0x102A4B;    // the rail, cards, panels on a page
++        constexpr uint32_t Raised = 0x183B60;     // chips, the profile's pill, controls on a card
++        constexpr uint32_t Raised2 = 0x27517C;    // buttons, the selected rail row, a focused row or card
+         constexpr uint32_t Focus = Raised2;       // a focused row or card's fill
+-        constexpr uint32_t Hairline = 0x3A3A44;   // borders, separators
+-        constexpr uint32_t Border = 0x4A4A55;     // a button's or a toast's border
+-        constexpr uint32_t Control = 0x55555E;    // a switch's track when off, a meter's empty steps
++        constexpr uint32_t Hairline = 0x2E5375;   // borders, separators
++        constexpr uint32_t Border = 0x467DA5;     // a button's or a toast's border
++        constexpr uint32_t Control = 0x4E7491;    // a switch's track when off, a meter's empty steps
+         constexpr uint32_t KeyOutline = 0x7A7A88; // the outlined button hints, dashed empty seats
+-        constexpr uint32_t Well = 0x15171C;       // slider tracks, picture backings, ink on the accent
+-        constexpr uint32_t Field = 0x1C1C21;      // the search field
+-        constexpr uint32_t Text = 0xF4F4F6, TextSoft = 0xD0D0D8, TextDim = 0xB8B8C4, TextDimmer = 0x8C8C98;
++        constexpr uint32_t Well = 0x06192D;       // slider tracks, picture backings, ink on the accent
++        constexpr uint32_t Field = 0x091E3A;      // the search field
++        constexpr uint32_t Text = 0xF8FBFF, TextSoft = 0xE2F0FF, TextDim = 0xC2DAEF, TextDimmer = 0xA9CEE7;
+         constexpr uint32_t Success = 0x48D17A, Warning = 0xFFB43A, DangerText = 0xFF817A;
+         // The out-of-health cross: tools/regress/out_of_health.sh counts this exact red.
+         constexpr uint32_t Danger = 0xF85149;
+@@ -196,7 +196,7 @@
+         Performance,
+         Count
+     };
+-    constexpr float RailWidth = 232, RailPadTop = 28, RailPadX = 16, RailRowHeight = 46, RailGap = 6;
++    constexpr float RailWidth = 232, RailPadTop = 129, RailPadX = 12, RailRowHeight = 57, RailGap = 9;
+     constexpr float RailTitleHeight = 38; // the game's name above the rows
+     // The top of rail row `index`.
+     inline float RailRowTop(int index)
+@@ -224,11 +224,11 @@
+ 
+     // --- The F3 menu: a side panel over the running game, the game visible on its left -------------------------------------
+ 
+-    constexpr float MainWidth = 420, MainLeft = CanvasWidth - MainWidth, MainPad = 28;
+-    constexpr float MainHeader = 40;                     // the game's name and the profile
+-    constexpr float MainVolumeHeight = 72;               // the volume's card
+-    constexpr float MainRowHeight = 52, MainSmallRowHeight = 48, MainRowGap = 6;
+-    constexpr float MainSeparator = 13;                  // the line before Report a problem and Quit
++    constexpr float MainWidth = 490, MainLeft = CanvasWidth - MainWidth, MainPad = 19;
++    constexpr float MainHeader = 178;                     // the game's name and the profile
++    constexpr float MainVolumeHeight = 60;               // the volume's card
++    constexpr float MainRowHeight = 54, MainSmallRowHeight = 50, MainRowGap = 6;
++    constexpr float MainSeparator = 9;                  // the line before Report a problem and Quit
+     constexpr float MainFooterHeight = 54;               // the hints, under a line
+     constexpr int MainRows = 8; // Volume, Resume, Toy Box, Achievements, Settings, Performance, Report, Quit
+     constexpr int MainSmallFrom = 6; // Report and Quit are the smaller rows, after the separator
+@@ -243,10 +243,10 @@
+     inline MainLayout Main(bool online = false, bool playOnline = false)
+     {
+         MainLayout l{};
+-        float y = MainPad + MainHeader + 20 + (online ? 60 : 0);
++        float y = MainHeader + (online ? 57 : 0);
+         l.rowTop[0] = y;
+-        l.rowHeight[0] = online ? 60 : MainVolumeHeight;
+-        y += l.rowHeight[0] + (online ? 12 : 20);
++        l.rowHeight[0] = online ? 56 : MainVolumeHeight;
++        y += l.rowHeight[0] + (online ? 7 : 10);
+         for (int row = 1; row < MainRows + (playOnline ? 1 : 0); row++)
+         {
+             if (row == MainSmallFrom)
+@@ -255,15 +255,15 @@
+             l.rowHeight[row] = row >= MainSmallFrom ? MainSmallRowHeight - (playOnline ? 2 : 0) : MainRowHeight;
+             y += l.rowHeight[row] + (online ? 4 : MainRowGap);
+         }
+-        l.footerTop = CanvasHeight() - 22 - MainFooterHeight;
++        l.footerTop = CanvasHeight() - MainFooterHeight;
+         return l;
+     }
+ 
+     // --- Settings: one list with group headings, the focused row's details on the right -------------------------------------
+ 
+-    constexpr float SettingsListTop = PageTop + 70; // under the title
+-    constexpr float SettingsRowHeight = 50, SettingsRowGap = 4, SettingsHeadingHeight = 34, SettingsGroupGap = 14;
+-    constexpr float SettingsDetailWidth = 340, SettingsDetailGap = 28;
++    constexpr float SettingsListTop = PageTop + 64; // under the title
++    constexpr float SettingsRowHeight = 57, SettingsRowGap = 7, SettingsHeadingHeight = 34, SettingsGroupGap = 14;
++    constexpr float SettingsDetailWidth = 338, SettingsDetailGap = 28;
+ 
+     // A list scrolled so that the focused item shows whole: the offset (pixels, 0 or more) to use given the one in use.
+     // `top` and `bottom` are the focused item's place from the list's top (its group's heading included when it is the
+--- a/model.cpp
++++ b/model.cpp
+@@ -23,7 +23,7 @@
+ #include <cstring>
+ #include <ctime>
+ #include <filesystem>
+-#include "../env.h"
++#include "host/env.h"
+ 
+ using namespace collection;
+ 
+@@ -130,24 +130,31 @@
+         seats.clear();
+         if (gameInfo != nullptr)
+         {
++            localPlayers = 1;
+             for (const Seat& s : gameInfo->seats)
+-            {
+-                seats.emplace_back().seat = s;
+-                // Players 3 and 4, past the catalogue's two: seats like Player 2's, after it.
+-                for (int player = 3; s.player == 2 && s.id == "p2" && player <= localPlayers; player++)
+-                    seats.emplace_back().seat = Seat{ "p" + std::to_string(player), player, s.accepts };
+-            }
++                if (s.player <= 1)
++                    seats.emplace_back().seat = s;
+         }
+         if (seats.empty())
+             seats.emplace_back().seat = Seat{ "p1", 1, { Category::Core } };
+-        // Once after the update: the never-played figures older builds made on their own go to the trash.
+-        if (!real && !TidyDone())
+-            tidied = collection::Tidy();
++        // The shared collection may contain unplayed sidekicks. Leave cleanup to Manage.
+         if (int purged = PurgeTrash(30))
+             fprintf(stderr, "[toybox] %d figure(s) deleted more than 30 days ago removed from the trash\n", purged);
+         sort = ParseSort(GetSort("game"));
+         Reload();
+         RefreshSeats(SDL_GetTicksNS());
++    }
++
++    static std::vector<std::string> KeepFigures(const Model& model)
++    {
++        std::vector<std::string> keep;
++        for (const auto& s : model.seats)
++            if (!s.path.empty())
++                keep.push_back(s.path);
++        for (const auto& f : model.figures)
++            if (f.toy && model.seats.size() == 2 && model.seats[1].seat.Takes(*f.toy))
++                keep.push_back(f.path);
++        return keep;
+     }
+ 
+     void Model::Reload()
+@@ -155,7 +162,8 @@
+         figures.clear();
+         for (Figure& f : List())
+         {
+-            if (!UntouchedStarter(f))
++            if (!UntouchedStarter(f) || SeatOf(f.path) >= 0 ||
++                (f.toy && seats.size() == 2 && seats[1].seat.Takes(*f.toy)))
+                 figures.push_back(std::move(f));
+         }
+         // `mixed`: a real portal with the virtual seats beside it.
+@@ -365,36 +373,12 @@
+ 
+     std::string Model::SeatLabel(int index) const
+     {
+-        const Seat& s = seats[index].seat;
+-        char text[64];
+-        if (s.id.starts_with('p'))
+-            snprintf(text, sizeof(text), L("Player %d", "Joueur %d"), s.player);
+-        else if (s.id.rfind("vehicle", 0) == 0)
+-            snprintf(text, sizeof(text), L("Vehicle %d", "Véhicule %d"), s.player);
+-        else if (s.id == "item")
+-        {
+-            // Giants has one seat for a magic item or an adventure pack: both together are "too many toys" there.
+-            if (std::find(s.accepts.begin(), s.accepts.end(), Category::Adventure) != s.accepts.end())
+-                return L("Item or adventure", "Objet ou aventure");
+-            return L("Magic item", "Objet magique");
+-        }
+-        else if (s.id == "adventure")
+-            return L("Adventure", "Aventure");
+-        else if (s.id == "trap")
+-            return L("Trap", "Piège");
+-        else
+-            return s.id;
+-        return text;
++        return seats[index].seat.player ? "Skylander" : L("Item or sidekick", "Objet ou compagnon");
+     }
+ 
+     std::string Model::SeatTag(int index) const
+     {
+-        const Seat& s = seats[index].seat;
+-        if (s.id.starts_with('p'))
+-            return (French() ? "J" : "P") + std::to_string(s.player);
+-        if (s.id.rfind("vehicle", 0) == 0)
+-            return "V" + std::to_string(s.player);
+-        return SeatLabel(index);
++        return seats[index].seat.player ? "Skylander" : L("Item", "Objet");
+     }
+ 
+     Card Model::CardFor(const Figure& f) const
+@@ -794,9 +778,12 @@
+             }
+             return false;
+         };
+-        // Where the seat's figures sit: the slot it had, else the seat's own place (the launcher's too), so that the
+-        // title, which reads the players in slot order, finds player 1 below player 2 whichever was put on first.
+-        int preferred = gameInfo != nullptr ? collection::SeatSlot(*gameInfo, size_t(seatIndex), half) : -1;
++        // The model is compact, while the installed game retains its original catalogue slot numbers.
++        int preferred = -1;
++        if (gameInfo)
++            for (size_t i = 0; i < gameInfo->seats.size(); ++i)
++                if (gameInfo->seats[i].id == seats[seatIndex].seat.id)
++                    preferred = collection::SeatSlot(*gameInfo, i, half);
+         if (preferred < 0)
+             preferred = seatIndex + half;
+         int own = half == 0 ? seats[seatIndex].slot : seats[seatIndex].slot2;
+@@ -1021,26 +1008,6 @@
+                 return true;
+             }
+         }
+-        if (other >= 0)
+-        {
+-            if (PlayerSeat(seats[other]) && PlayerSeat(target) && !target.path.empty())
+-            {
+-                if (fromWheel)
+-                {
+-                    return SwapPlayers();
+-                }
+-                std::string question = FigureName(f) + L(" plays as ", " joue en ") + SeatLabel(other) + ".";
+-                Ask({ L("Swap players?", "Échanger les joueurs ?"), question,
+-                    { L("Swap ", "Échanger ") + SeatTag(other) + L(" and ", " et ") + SeatTag(seatIndex),
+-                        L("Cancel", "Annuler") },
+-                    0, false, [this](int choice) {
+-                        if (choice == 0)
+-                            SwapPlayers();
+-                    } });
+-                return false;
+-            }
+-        }
+-
+         std::string before = target.path;
+         std::vector<std::pair<int, std::string>> cards{ { seatIndex, cardPath } };
+         if (other >= 0)
+@@ -1121,52 +1088,7 @@
+         }
+     }
+ 
+-    bool Model::SwapPlayers()
+-    {
+-        if (netplay::Online())
+-            return false;
+-        int a = -1, b = -1;
+-        for (size_t i = 0; i < seats.size(); i++)
+-        {
+-            if (PlayerSeat(seats[i]) && seats[i].seat.player == 1)
+-                a = int(i);
+-            if (PlayerSeat(seats[i]) && seats[i].seat.player == 2)
+-                b = int(i);
+-        }
+-        if (a < 0 || b < 0 || realPortal)
+-            return false;
+-        if (seats[a].physical || seats[b].physical)
+-        {
+-            Toast(L(
+-                "A real figure plays: change it on the portal", "Une vraie figurine joue : changez-la sur le portail"));
+-            m_refusal = toyboxlink::refusal::Real;
+-            return false;
+-        }
+-        std::string pa = seats[a].path, pb = seats[b].path;
+-        if (!ReplaceCards({ { a, pb }, { b, pa } }))
+-        {
+-            Toast(L("The figures could not be swapped", "Les figurines n'ont pas pu être échangées"));
+-            m_refusal = toyboxlink::refusal::Full;
+-            return false;
+-        }
+-        uint64_t now = SDL_GetTicksNS();
+-        seats[a].previous = pa;
+-        seats[b].previous = pb;
+-        for (int seatIndex : { a, b })
+-        {
+-            seats[seatIndex].placedAt = now;
+-            seats[seatIndex].retakes = 0;
+-            seats[seatIndex].waiting = !seats[seatIndex].path.empty();
+-            seats[seatIndex].late = false;
+-        }
+-        Toast(L("Players swapped: ", "Joueurs échangés : ") + SeatTag(a) + L(" and ", " et ") + SeatTag(b));
+-        if (ListShown())
+-        {
+-            Reload();
+-            BuildList();
+-        }
+-        return true;
+-    }
++    bool Model::SwapPlayers() { return false; }
+ 
+     void Model::ClearPortal()
+     {
+@@ -1303,7 +1225,7 @@
+         }
+         SeatState& s = seats[seatIndex];
+         std::vector<std::string> buttons;
+-        std::vector<int> ids; // 0 take off, 1 swap, 2 details, 3 undo, 4 clear, 5 save copy, 6 manage
++        std::vector<int> ids; // 0 take off, 2 details, 3 undo, 4 clear, 5 save copy, 6 manage
+         if (realPortal || s.physical)
+         {
+             if (s.physical && !keepRealCopies) // with the setting on, every real toy has its copy already
+@@ -1316,14 +1238,9 @@
+         {
+             if (!s.path.empty())
+             {
+-                buttons.push_back(L("Take off", "Retirer"));
++                buttons.push_back(L("Clear slot", "Retirer"));
+                 ids.push_back(0);
+             }
+-            if (PlayerSeat(s))
+-            {
+-                buttons.push_back(L("Swap players (P1 and P2)", "Échanger les joueurs (J1 et J2)"));
+-                ids.push_back(1);
+-            }
+             if (!s.path.empty() && FindFigure(s.path) >= 0)
+             {
+                 buttons.push_back(L("Figure details", "Fiche de la figurine"));
+@@ -1351,7 +1268,6 @@
+                  switch (ids[choice])
+                  {
+                  case 0: TakeOff(seatIndex); break;
+-                 case 1: SwapPlayers(); break;
+                  case 2: OpenFigure(FindFigure(seats[seatIndex].path)); break;
+                  case 3: PutOn(seatIndex, seats[seatIndex].previous); break;
+                  case 4:
+@@ -2243,7 +2159,12 @@
+         case Command::Accept:
+             if (column < int(seats.size()))
+             {
+-                // A: choose for this seat, in the grid.
++                // Mirror Lineup. An occupied slot clears, an empty one opens its choices.
++                if (SeatWritable(column) && !realPortal && !seats[column].physical && !seats[column].path.empty())
++                {
++                    TakeOff(column);
++                    break;
++                }
+                 if (OwnsAnything() && !gridKnown)
+                     HomeStep(int(Row::Grid), false);
+                 homeRow = Row::Grid;
+@@ -3624,8 +3545,7 @@
+         entry.title = L("NAME IN THE LISTS", "NOM DANS LES LISTES");
+         entry.text = f.label;
+         std::string base = f.toy != nullptr ? Catalogue::Get().Describe(f.toy, f.variant).name : FigureName(f);
+-        entry.suggestions = { base, base + " 2", L("Player 1's ", "") + base + L("", " du Joueur 1"),
+-            L("Player 2's ", "") + base + L("", " du Joueur 2") };
++        entry.suggestions = { base, base + " 2" };
+         std::string nickname = figures::NicknameUtf8(f.stats);
+         if (!nickname.empty())
+             entry.suggestions.insert(entry.suggestions.begin() + 1, nickname);
+@@ -4514,8 +4434,7 @@
+         entry.purpose = NameEntry::Purpose::NewFigure;
+         entry.title = std::string(L("NAME THIS FIGURE", "NOMME CETTE FIGURINE"));
+         entry.text = {};
+-        entry.suggestions = { base, L("Player 1's ", "") + base + L("", " du Joueur 1"),
+-            L("Player 2's ", "") + base + L("", " du Joueur 2"), L("(no name)", "(sans nom)") };
++        entry.suggestions = { base, L("(no name)", "(sans nom)") };
+         if (owned > 0)
+             entry.suggestions.insert(entry.suggestions.begin() + 1, base + " " + std::to_string(owned + 1));
+         entry.done = [this, path, base](bool keep, const std::string& text) {
+@@ -4761,7 +4680,7 @@
+             if (figures[i].toy == nullptr)
+                 manage.unknown.push_back(int(i));
+         }
+-        manage.starters = UntouchedStarters();
++        manage.starters = UntouchedStarters(KeepFigures(*this));
+         const char* import = arkeyanenv::Get("ARKEYAN_IMPORT_FOLDER");
+         manage.importFolder = import != nullptr ? import : collection::Folder() + "/Import";
+         manage.exportFolder = collection::Folder() + "/Export";
+@@ -4951,7 +4870,7 @@
+             break;
+         case 5: // tidy
+         {
+-            int moved = collection::Tidy();
++            int moved = collection::Tidy(KeepFigures(*this));
+             snprintf(text, sizeof(text),
+                 L("%d blank figures moved to the trash", "%d figurines vierges mises à la corbeille"), moved);
+             Toast(text);
+--- a/menu.cpp
++++ b/menu.cpp
+@@ -9,12 +9,20 @@
+ }
+     std::vector<MenuRow> Model::MainRows() const
+     {
+-        const bool online = netplay::Online();
+         using Kind = MenuRow::Kind;
+         const gamemenu::Values& v = gamemenu::Current();
+-        int onPortal = 0;
+-        for (const SeatState& s : seats)
+-            onPortal += !s.path.empty() || s.physical ? 1 : 0;
++        std::string portal;
++        for (size_t i = 0; i < seats.size(); ++i)
++        {
++            if (seats[i].path.empty() && !seats[i].physical)
++                continue;
++            const auto* f = SeatFigure(int(i));
++            if (!portal.empty())
++                portal += " + ";
++            portal += seats[i].seat.player ? "Skylander"
++                      : f && f->toy && f->toy->category == collection::Category::Mini ? L("Sidekick", "Compagnon")
++                                                                                      : L("Item", "Objet");
++        }
+         auto row = [](Kind kind, std::string label, std::string value, int percent = 0) {
+             MenuRow r;
+             r.kind = kind;
+@@ -23,11 +31,10 @@
+             r.percent = percent;
+             return r;
+         };
+-        std::vector<MenuRow> rows(look::MainRows + (online ? 0 : 1));
++        std::vector<MenuRow> rows(look::MainRows);
+         rows[MainVolume] = row(Kind::Slider, L("Volume", "Volume"), std::to_string(v.volume), int(v.volume));
+         rows[MainResume] = row(Kind::Action, L("Resume", "Reprendre"), "");
+-        rows[MainToyBox] = row(Kind::Action, "Toy Box",
+-            onPortal == 0 ? std::string() : std::to_string(onPortal) + L(" on the portal", " sur le portail"));
++        rows[MainToyBox] = row(Kind::Action, "Toy Box", portal);
+         rows[MainAchievements] = row(Kind::Action, L("Achievements", "Succès"),
+             achievementRows.empty()
+                 ? std::string()
+@@ -36,19 +43,11 @@
+         rows[MainPerformance] = row(Kind::Choice, L("Performance", "Performances"), LevelLabel(v.debugScreen));
+         rows[MainReport] = row(Kind::Action, L("Report a problem", "Signaler un problème"), "");
+         rows[MainQuit] = row(Kind::Action, L("Quit to the launcher", "Quitter vers le launcher"), "");
+-        if (online)
+-            rows[MainQuit].label = L("Leave the session", "Quitter la session");
+-        else
+-            // After a session that ended, the same row sets the room up again for both players.
+-            rows[MainPlayOnline] = row(Kind::Action,
+-                netplay::SessionContinues() ? L("Play together again", "Rejouer ensemble")
+-                                            : L("Play online", "Jouer en ligne"),
+-                "");
+         return rows;
+     }
+     void Model::FocusMenuRow(int row, int step)
+     {
+-        menuRow = std::clamp(row, 0, look::MainRows + (netplay::Online() ? 0 : 1) - 1);
++        menuRow = std::clamp(row, 0, look::MainRows - 1);
+         MainStep(menuRow, step);
+         m_dirty = true;
+     }
+@@ -91,37 +90,14 @@
+                 MenuStep(-1, 0);
+             return;
+         case MainQuit:
+-        case MainPlayOnline:
+             if (step == 0)
+             {
+-                const bool online = netplay::Online(), playOnline = row == MainPlayOnline;
+-                const bool again = playOnline && netplay::SessionContinues();
+-                if (playOnline && online)
+-                    return;
+-                Ask({ again        ? L("Close the game and play together again?", "Fermer le jeu et rejouer ensemble ?")
+-                      : playOnline ? L("Close the game and open Online in the launcher?",
+-                                         "Fermer le jeu et ouvrir En ligne dans le launcher ?")
+-                      : online     ? L("Leave the session?", "Quitter la session ?")
+-                                   : L("Quit to the launcher?", "Quitter vers le launcher ?"),
++                Ask({ L("Quit to the launcher?", "Quitter vers le launcher ?"),
+                     L("What the game has not saved is lost.", "Ce que le jeu n'a pas enregistré est perdu."),
+-                    { online ? L("Leave", "Quitter") : L("Quit", "Quitter"), L("Keep playing", "Continuer") }, 1, false,
+-                    [this, online, playOnline, again](int choice) {
++                    { L("Quit", "Quitter"), L("Keep playing", "Continuer") }, 1, false,
++                    [](int choice) {
+                         if (choice != 0)
+                             return;
+-                        if (again)
+-                        {
+-                            netplay::PlayTogetherAgain();
+-                            return;
+-                        }
+-                        if (playOnline && !netplay::WriteOpenOnlineFile(PortalSessionFolder(), game))
+-                        {
+-                            Toast(L("Could not open Online in the launcher",
+-                                      "Impossible d'ouvrir En ligne dans le launcher"),
+-                                4);
+-                            return;
+-                        }
+-                        if (online)
+-                            netplay::LeaveSession();
+                         fprintf(stderr, "[gamemenu] quit to the launcher\n");
+                         SDL_Event quit{};
+                         quit.type = SDL_EVENT_QUIT;
+@@ -137,10 +113,10 @@
+         switch (command)
+         {
+         case Command::Up:
+-            menuRow = (menuRow + look::MainRows + (netplay::Online() ? 0 : 1) - 1) %
+-                      (look::MainRows + (netplay::Online() ? 0 : 1));
++            menuRow = (menuRow + look::MainRows - 1) %
++                      (look::MainRows);
+             break;
+-        case Command::Down: menuRow = (menuRow + 1) % (look::MainRows + (netplay::Online() ? 0 : 1)); break;
++        case Command::Down: menuRow = (menuRow + 1) % (look::MainRows); break;
+         case Command::Left:
+         case Command::Right:
+             if (menuRow == MainVolume || menuRow == MainPerformance)
+@@ -156,3 +132,18 @@
+         }
+     }
+ }
++
++// Load alongside the Giants host. Keep the keyboard, touch and primary pad on the same controller.
++#include "host/player_devices.h"
++namespace playerdevices
++{
++    bool Separated(std::string_view, std::string_view, bool) { return false; }
++
++    Seats Automatic()
++    {
++        Seats seats{};
++        seats.user[0] = { true, 0, true };
++        fprintf(stderr, "[giants] solo input active\n");
++        return seats;
++    }
++}

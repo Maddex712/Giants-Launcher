@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Arkeyan Launcher
+Comment=Launcher for the Skylanders PC ports
+Exec=ArkeyanLauncher
+Icon=arkeyan-launcher
+Categories=Game;
+Terminal=false

@@ -1,0 +1,30 @@
+/build/
+/build-*.log
+/private/
+.DS_Store
+# Anything read from a game disc stays on the player's machine.
+*.iso
+*.xex
+launcher-cache/
+/build-win64/
+/.scratch/
+/build-ci-*/
+/build-android/
+/build-android.*.log
+/dist/
+
+# Local Android packaging, extracted assets and device data
+*.apk
+*.idsig
+*.jks
+*.keystore
+*.pass
+*.sky
+*.sav
+*.igz
+*.portal
+*.mesh
+*.log
+__pycache__/
+.venv/
+.env
