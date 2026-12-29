@@ -2,7 +2,7 @@
 
 [Download Build 52 for ARM64 Android](https://github.com/Maddex712/Giants-Launcher/releases/download/v0.10.1-giants.52/Giants-Launcher-0.10.1-giants.52-arm64-v8a.apk) · [Updating](#updating) · [Compatibility](#compatibility) · [Troubleshooting](#troubleshooting)
 
-Bring your own **Xbox 360 Skylanders Giants ISO**, a controller and enough space on your handheld. Keep the disc image accessible after setup. Everything from game preparation to animated previews runs locally.
+These screenshots and controls match **Build 52**, the public download. Bring your own **Xbox 360 Skylanders Giants ISO**, a controller and at least **6 GB free beyond the ISO**. Keep the disc image accessible after setup. Everything from game preparation to animated previews runs locally.
 
 ## 1. Install the launcher
 

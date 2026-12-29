@@ -13,15 +13,19 @@
 [![Stars](https://img.shields.io/github/stars/Maddex712/Giants-Launcher?style=flat-square&label=Stars&logo=github)](https://github.com/Maddex712/Giants-Launcher/stargazers)
 [![Buy Me a Coffee](https://img.shields.io/badge/Buy%20Me%20a%20Coffee-Maddex712-FFDD00?style=flat-square&logo=buymeacoffee&logoColor=black)](https://buymeacoffee.com/maddex712)
 
-[Download the APK](https://github.com/Maddex712/Giants-Launcher/releases/download/v0.10.1-giants.52/Giants-Launcher-0.10.1-giants.52-arm64-v8a.apk) · [Illustrated setup](docs/setup.md) · [Release notes](https://github.com/Maddex712/Giants-Launcher/releases/latest) · [Report a bug](https://github.com/Maddex712/Giants-Launcher/issues/new)
+[Download the Build 52 APK](https://github.com/Maddex712/Giants-Launcher/releases/download/v0.10.1-giants.52/Giants-Launcher-0.10.1-giants.52-arm64-v8a.apk) · [Illustrated setup](docs/setup.md) · [Release notes](https://github.com/Maddex712/Giants-Launcher/releases/latest) · [Report a bug](https://github.com/Maddex712/Giants-Launcher/issues/new)
 
 </div>
 
 Pick up where you left off with your last Skylander waiting on the portal. Turn a figure to see its gear, look up the stars you missed in a chapter, or swap in a favorite without leaving the game.
 
+## Quick Swap preview
+
+In **Build 56**, four Skylanders wait on elemental portals around your active figure. These preview screens are from unreleased builds. The public download uses [Build 52’s Lineup and swap wheel](docs/setup.md#3-put-a-skylander-on-the-portal).
+
 <p align="center">
   <a href="https://github.com/Maddex712/Giants-Launcher/releases/download/v0.10.1-giants.52/Giants-Launcher-Portal-Master.mp4"><img src="docs/images/portal-master.webp" width="23%" alt="Portal Master trailer preview. Download the full video with sound."></a>
-  <a href="docs/images/home.png"><img src="docs/images/home.png" width="73%" alt="Home with Thumpback on the portal"></a>
+  <a href="docs/images/preview/quick-swap-in-game.webp"><img src="docs/images/preview/quick-swap-in-game.webp" width="73%" alt="Build 56 in-game Quick Swap on Odin 3 with Tree Rex highlighted above Thumpback"></a>
 </p>
 
 <div align="center">
@@ -30,16 +34,35 @@ Pick up where you left off with your last Skylander waiting on the portal. Turn 
 
 </div>
 
-[Watch the silent gameplay demo](https://github.com/Maddex712/Giants-Launcher/releases/download/v0.10.1-giants.52/Giants-Launcher-52-demo.mp4) · [Handheld compatibility](docs/setup.md#compatibility) · [Moving from a previous build](docs/setup.md#updating)
+Pick a Skylander for each direction. Hold **View** in game, aim with the stick and release to swap. Press **Y** in Quick Swap to browse all 53 Skylanders.
+
+| Choose your four picks | Browse by element |
+| --- | --- |
+| ![Quick Swap in the launcher with Tree Rex, Legendary Trigger Happy, Hot Head and Molten Hot Dog](docs/images/preview/quick-swap-launcher.webp) | ![All Skylanders with Spyro selected and both editions listed](docs/images/preview/all-skylanders.webp) |
+
+<details>
+<summary><strong>More preview screenshots</strong> · Home, Collection, the in-game drawer and magic items</summary>
+
+| Home · Build 55 | Collection · Build 54 |
+| --- | --- |
+| ![Thumpback and Anvil Rain equipped on Home with a shortcut to Quick Swap](docs/images/preview/home.webp) | ![Thumpback selected in Collection with the option to swap directly onto the portal](docs/images/preview/collection.webp) |
+
+| In-game drawer · Build 55 | Magic items · Build 53 |
+| --- | --- |
+| ![Giants drawer with the L3 Quick Swap shortcut and Toy Box](docs/images/preview/drawer.webp) | ![Sparx Dragonfly selected with a description of how he attacks while you dodge](docs/images/preview/magic-items.webp) |
+
+</details>
 
 ## Play on your handheld
+
+[Watch the Build 52 gameplay demo (silent)](https://github.com/Maddex712/Giants-Launcher/releases/download/v0.10.1-giants.52/Giants-Launcher-52-demo.mp4) · [Handheld compatibility](docs/setup.md#compatibility) · [Moving from a previous build](docs/setup.md#updating)
 
 **Install the APK, select your Giants ISO and let your handheld prepare the game.** Build 52 keeps the game inside Giants Launcher. One Android app, one icon. Your own Xbox 360 disc supplies the models, animations, hats, gear, backgrounds, voices and Soul Gem movies.
 
 1. Install the [ARM64 APK](https://github.com/Maddex712/Giants-Launcher/releases/latest) on a compatible Android handheld. Allow storage access and check your controller on the device screen.
 2. Press **A** on **Select ISO** and choose your local Skylanders Giants `.iso`. Keep it accessible. Allow at least 6 GB of working space beyond your disc image.
 3. Keep Giants Launcher open through shader translation, compilation and movie preparation. The Gallery can finish first. Wait for **Play** on Home.
-4. Press **Y** for Collection. Hold **A** on a Skylander to create and equip your first figure. Return Home and press **Play**.
+4. Press **Y** for Collection. Hold **A** on a Skylander to create and equip your first figure. Return to [Home](docs/images/home.png) and press **Play**.
 
 [Follow the illustrated walkthrough](docs/setup.md) · [Gallery contents and repair](GIANTS.md#automatic-gallery)
 
@@ -49,7 +72,7 @@ The APK includes the tools to prepare your files on the handheld. You supply the
 
 Press **Android Back** to open the Giants drawer. Choose **Toy Box** to change your figure, or hold **View**, aim at a Skylander with the stick and release View to swap. Center the stick before releasing to cancel. The wheel uses your pins and recent figures. If there’s nobody else to swap to yet, it suggests eligible Skylanders from your Collection without saving over your wheel.
 
-![Quick swap in Giants](docs/images/wheel.png)
+[See the Build 52 drawer and swap wheel](docs/setup.md#4-switch-during-gameplay)
 
 **Already playing?** Save and quit, back up your shared `Arkeyan` folder, then install over your existing launcher. Use **More → Launcher options → General → Copy game** if offered. Test **Play** before considering removal of a separate game app. [Migration details](docs/setup.md#updating)
 
@@ -71,7 +94,7 @@ When you bring over an older portal, the launcher backs up the old assignment fi
 - **Guide** tracks Story, Dares and Collections across 16 chapters. Museum, Soul Gems and Records give you other ways to browse.
 - **In game** opens a narrow drawer over the right side of the screen. Swap a figure, check achievements, adjust volume or return to the launcher. Gameplay can continue while the drawer is open.
 
-| Collection book | Figure mastery |
+| Collection book · Build 52 | Figure mastery · Build 52 |
 | --- | --- |
 | ![Collection with Eruptor selected](docs/images/collection.png) | ![Thumpback mastery](docs/images/mastery.png) |
 | Browse by element and see which figures you still need. | Inspect an owned figure and press **Start**. Upgrades, equipped hat and Heroic Challenges come from the figure. Check off quests manually. |
@@ -79,6 +102,8 @@ When you bring over an older portal, the launcher backs up the old assignment fi
 **Save snapshots** can run after play, daily or weekly while the launcher is open. **Launcher options → General** also checks GitHub for new versions. You choose when to download and confirm an update.
 
 ## Controller guide
+
+These are the default bindings for **Build 52**. Some controllers label View as Select or Back.
 
 | Where | Button | Action |
 | --- | --- | --- |
@@ -91,8 +116,6 @@ When you bring over an older portal, the launcher backs up the old assignment fi
 | In game | **Android Back** | Open the drawer or back out one level |
 | Drawer | **Y** / **L3** / **R3** | Previous Skylander, Favorites or Dashboard |
 | In game | **Hold View** | Aim and release to swap. Return to center to cancel. |
-
-These are the default bindings. Some controllers label View as Select or Back.
 
 ## Setup and troubleshooting
 
